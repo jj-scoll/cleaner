@@ -589,6 +589,33 @@ fn review_select_older_custom() {
     assert_eq!(m.borrow().selected_ids(&Filter::default()), ["trash:old"]);
 }
 
+/// A project-artifacts row is titled by its folder name, its path once below.
+fn review_project_row_heading() {
+    let target = cleaner::plan::Target {
+        path: "/storage/w/frank/.venv".into(),
+        fp: cleaner::plan::Fingerprint {
+            dev: 1,
+            ino: 1,
+            newest_mtime: 0,
+        },
+    };
+    let page = ReviewPage::new(
+        model(plan(vec![Entry {
+            title: "/storage/w/frank".into(),
+            kind: EntryKind::Item {
+                targets: vec![target],
+            },
+            ..entry("artifacts:0", "artifacts", 20 * MIB, false)
+        }])),
+        None,
+    );
+    let _win = on_screen(&page);
+    let t = texts(&page.page());
+    assert_has(&t, "frank");
+    assert_has(&t, "/storage/w/frank · 1 folder · because");
+    assert!(!has(&t, "/storage/w/frank"), "the path shows once: {t:#?}");
+}
+
 fn review_all_small_plan() {
     let page = ReviewPage::new(
         model(plan(vec![entry("trash:0", "trash", 10, false)])),
@@ -1230,6 +1257,7 @@ fn main() {
         ("review_chips_wrap", review_chips_wrap),
         ("review_select_older", review_select_older),
         ("review_select_older_custom", review_select_older_custom),
+        ("review_project_row_heading", review_project_row_heading),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

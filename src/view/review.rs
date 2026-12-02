@@ -14,6 +14,10 @@ use crate::plan::{Entry, EntryKind, Plan, Skip};
 pub struct Row {
     pub id: String,
     pub title: String,
+    /// The GUI's title: `title`, except that a project-artifacts row shows its
+    /// folder name (its path goes in `path`) and a CACHEDIR.TAG row
+    /// `parent/name`.
+    pub heading: String,
     pub bytes: u64,
     pub reason: String,
     pub note: Option<String>,
@@ -250,6 +254,26 @@ fn shown_path(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// The folder a project-artifacts entry is titled by: its project (titled
+/// relative to `home`, or absolute outside it) or, for a CACHEDIR.TAG entry,
+/// the folder itself (titled under `~`). `None` for any other entry, or for a
+/// relative title without `home`.
+fn artifact_dir(e: &Entry, home: Option<&Path>) -> Option<PathBuf> {
+    if e.category != "artifacts" || !matches!(e.kind, EntryKind::Item { .. }) {
+        return None;
+    }
+    let t = e.title.as_str();
+    if t.starts_with('/') {
+        return Some(PathBuf::from(t));
+    }
+    let home = home?;
+    Some(match t.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if t == "~" => home.to_path_buf(),
+        None => home.join(t),
+    })
+}
+
 /// A row for `e`; paths go under `~` when `home` is set, and `hold` (holding
 /// on) decides `deletes_now`.
 fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>) -> Row {
@@ -265,9 +289,38 @@ fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>
         Some(h) => h.fates.get(&e.id).is_none_or(|f| *f == Fate::Permanent),
         None => e.permanent,
     };
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let (heading, path) = match artifact_dir(e, home) {
+        // A CACHEDIR.TAG row: the folder itself.
+        Some(dir) if paths == [dir.as_path()] => {
+            let parent = dir.parent().and_then(name);
+            let heading = match (parent, name(&dir)) {
+                (Some(p), Some(n)) => format!("{p}/{n}"),
+                (None, Some(n)) => n,
+                (_, None) => e.title.clone(),
+            };
+            (heading, path)
+        }
+        // A project: its folder name, then its path once, below.
+        Some(dir) => {
+            let heading = if Some(dir.as_path()) == home {
+                "~".to_string()
+            } else {
+                name(&dir).unwrap_or_else(|| e.title.clone())
+            };
+            let below = format!(
+                "{} · {}",
+                shown_path(&dir, home),
+                plural(paths.len(), "folder")
+            );
+            (heading, Some(below))
+        }
+        None => (e.title.clone(), path),
+    };
     Row {
         id: e.id.clone(),
         title: e.title.clone(),
+        heading,
         bytes: e.bytes,
         reason: e.reason.clone(),
         note: e.note.clone(),

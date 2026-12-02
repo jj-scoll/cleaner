@@ -214,7 +214,7 @@ impl Inner {
 
     fn entry_look(&self, r: &Row, category: String) -> Look {
         Look {
-            title: Some(r.title.clone()),
+            title: Some(r.heading.clone()),
             subtitle: Some(row_subtitle(r)),
             category: Some(category),
             estimate: r.estimate,

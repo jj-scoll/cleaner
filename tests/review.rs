@@ -539,20 +539,93 @@ fn one_row(m: &ReviewModel) -> cleaner::view::review::Row {
 #[test]
 fn row_has_path_and_more() {
     let mut m = ReviewModel::new(plan(
+        vec![Entry {
+            category: "caches".into(),
+            ..at(
+                "caches:0",
+                "a",
+                10,
+                &["/home/x/a/target", "/home/x/b/target", "/home/x/c/target"],
+            )
+        }],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let r = one_row(&m);
+    assert_eq!(
+        r.heading, "a",
+        "rows outside project artifacts keep their title"
+    );
+    assert_eq!(r.path.as_deref(), Some("~/a/target +2 more"));
+    assert_eq!(row_subtitle(&r), "~/a/target +2 more · because");
+}
+
+/// A project-artifacts row is headed by the project's folder name; its path
+/// shows once, below, with how many artifact folders it has.
+#[test]
+fn project_row_heading_is_folder_name() {
+    let mut m = ReviewModel::new(plan(
         vec![at(
             "artifacts:0",
-            "a",
+            "src/proj",
             10,
-            &["/home/x/a/target", "/home/x/b/target", "/home/x/c/target"],
+            &[
+                "/home/x/src/proj/target",
+                "/home/x/src/proj/web/node_modules",
+            ],
         )],
         vec![],
         vec![],
     ));
     m.set_home("/home/x".into());
     let r = one_row(&m);
-    assert_eq!(r.path.as_deref(), Some("~/a/target +2 more"));
-    assert_eq!(r.category, "artifacts");
-    assert_eq!(row_subtitle(&r), "~/a/target +2 more · because");
+    assert_eq!(r.heading, "proj");
+    assert_eq!(r.title, "src/proj", "the terminal view keeps the path");
+    assert_eq!(r.path.as_deref(), Some("~/src/proj · 2 folders"));
+    assert_eq!(row_subtitle(&r), "~/src/proj · 2 folders · because");
+}
+
+#[test]
+fn project_row_outside_home_and_at_home() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            at(
+                "artifacts:0",
+                "/storage/w/frank",
+                20,
+                &["/storage/w/frank/.venv"],
+            ),
+            at("artifacts:1", "~", 10, &["/home/x/.pytest_cache"]),
+        ],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let rows = &m.groups(None)[0].rows;
+    assert_eq!(rows[0].heading, "frank");
+    assert_eq!(rows[0].path.as_deref(), Some("/storage/w/frank · 1 folder"));
+    assert_eq!(rows[1].heading, "~");
+    assert_eq!(rows[1].path.as_deref(), Some("~ · 1 folder"));
+}
+
+/// A CACHEDIR.TAG row is the folder itself: headed `parent/name`.
+#[test]
+fn cachedir_row_heading_is_parent_and_name() {
+    let mut m = ReviewModel::new(plan(
+        vec![at(
+            "artifacts:0",
+            "~/ask/dp/.ruff_cache",
+            10,
+            &["/home/x/ask/dp/.ruff_cache"],
+        )],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let r = one_row(&m);
+    assert_eq!(r.heading, "dp/.ruff_cache");
+    assert_eq!(r.path.as_deref(), Some("~/ask/dp/.ruff_cache"));
 }
 
 fn worktree(id: &str, path: &str, newest_mtime: i64) -> Entry {
