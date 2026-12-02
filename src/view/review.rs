@@ -1,7 +1,7 @@
 //! The review page: a plan's entries grouped by category, with the user's
 //! selection. Only plan entries can be selected; report-only rows never.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{category_label, category_order};
@@ -15,8 +15,9 @@ pub struct Row {
     pub id: String,
     pub title: String,
     /// The GUI's title: `title`, except that a project-artifacts row shows its
-    /// folder name (its path goes in `path`) and a CACHEDIR.TAG row
-    /// `parent/name`.
+    /// repo and its path in it, or outside a repo its folder name (its path
+    /// goes in `path`), a CACHEDIR.TAG row `parent/name` and a worktree row
+    /// `repo · folder`.
     pub heading: String,
     pub bytes: u64,
     pub reason: String,
@@ -142,6 +143,9 @@ pub struct ReviewModel {
     hold: Option<Preview>,
     /// Paths are shown and searched under `~` once set.
     home: Option<PathBuf>,
+    /// Project folders inside a git repo and their headings, found once by
+    /// `set_home` so rows never touch the disk.
+    repos: BTreeMap<PathBuf, String>,
 }
 
 /// Which entries the page shows and Clean acts on: one category (`None`:
@@ -279,9 +283,50 @@ fn artifact_dir(e: &Entry, home: Option<&Path>) -> Option<PathBuf> {
     })
 }
 
-/// A row for `e`; paths go under `~` when `home` is set, and `hold` (holding
-/// on) decides `deletes_now`.
-fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>) -> Row {
+/// The heading of project folder `dir` inside a git repo: the repo's folder
+/// name, then `dir`'s path in it; in a linked worktree, its main repo's name,
+/// then the worktree's folder and the rest. `None` outside a repo. Looks
+/// below `home` (never at it) for folders in it, else below `/`.
+fn repo_heading(dir: &Path, home: &Path) -> Option<String> {
+    let root = dir
+        .ancestors()
+        .take_while(|a| *a != home && a.parent().is_some())
+        .find(|a| a.join(".git").exists())?;
+    let below = dir.strip_prefix(root).ok()?;
+    // A linked worktree's `.git` file reads `gitdir: <main>/.git/worktrees/<id>`.
+    let main = std::fs::read_to_string(root.join(".git"))
+        .ok()
+        .and_then(|text| {
+            let gitdir = PathBuf::from(text.strip_prefix("gitdir:")?.trim());
+            let worktrees = gitdir.parent()?;
+            let main = worktrees.parent()?.parent()?;
+            worktrees
+                .ends_with(".git/worktrees")
+                .then(|| main.to_path_buf())
+        });
+    let (repo, rest) = match &main {
+        Some(main) => (
+            main.as_path(),
+            [root.file_name()?].into_iter().chain(below).collect(),
+        ),
+        None => (root, below.to_path_buf()),
+    };
+    let repo = repo.file_name()?.to_string_lossy();
+    Some(match rest.as_os_str().is_empty() {
+        true => repo.into_owned(),
+        false => format!("{repo} · {}", rest.display()),
+    })
+}
+
+/// A row for `e`; paths go under `~` when `home` is set, `repos` heads
+/// projects inside a git repo, and `hold` (holding on) decides `deletes_now`.
+fn row_in(
+    e: &Entry,
+    selected: bool,
+    home: Option<&Path>,
+    repos: &BTreeMap<PathBuf, String>,
+    hold: Option<&Preview>,
+) -> Row {
     let paths = entry_paths(e);
     let path = paths.first().map(|p| {
         let shown = shown_path(p, home);
@@ -306,10 +351,12 @@ fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>
             };
             (heading, path)
         }
-        // A project: its folder name, then its path once, below.
+        // A project: its repo or folder name, then its path once, below.
         Some(dir) => {
             let heading = if Some(dir.as_path()) == home {
                 "~".to_string()
+            } else if let Some(h) = repos.get(&dir) {
+                h.clone()
             } else {
                 name(&dir).unwrap_or_else(|| e.title.clone())
             };
@@ -320,7 +367,21 @@ fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>
             );
             (heading, Some(below))
         }
-        None => (e.title.clone(), path),
+        None => {
+            let heading = match &e.kind {
+                EntryKind::Object {
+                    obj: Object::Worktree(w),
+                } => match (name(&w.main), name(&w.path)) {
+                    (Some(repo), Some(n)) => format!("{repo} · {n}"),
+                    _ => e.title.clone(),
+                },
+                EntryKind::Object {
+                    obj: Object::OrphanWorktree { path, .. },
+                } => name(path).unwrap_or_else(|| e.title.clone()),
+                _ => e.title.clone(),
+            };
+            (heading, path)
+        }
     };
     Row {
         id: e.id.clone(),
@@ -340,7 +401,7 @@ fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>
 }
 
 fn row(e: &Entry, selected: bool) -> Row {
-    row_in(e, selected, None, None)
+    row_in(e, selected, None, &BTreeMap::new(), None)
 }
 
 /// A row's second line: `path · reason` (no path, just the reason), then
@@ -419,15 +480,27 @@ impl ReviewModel {
             sort: Sort::default(),
             hold: None,
             home: None,
+            repos: BTreeMap::new(),
         }
     }
 
     fn row(&self, e: &Entry, selected: bool) -> Row {
-        row_in(e, selected, self.home.as_deref(), self.hold.as_ref())
+        let home = self.home.as_deref();
+        row_in(e, selected, home, &self.repos, self.hold.as_ref())
     }
 
-    /// Shows and searches paths under `~` from now on.
+    /// Shows and searches paths under `~` from now on, and heads projects
+    /// inside a git repo by the repo.
     pub fn set_home(&mut self, home: PathBuf) {
+        let plan = &self.plan;
+        self.repos = (plan.entries.iter().chain(&plan.report_only))
+            .filter_map(|e| {
+                let dir = artifact_dir(e, Some(&home))?;
+                // CACHEDIR.TAG rows keep `parent/name`.
+                (entry_paths(e) != [dir.as_path()]).then_some(())?;
+                Some((dir.clone(), repo_heading(&dir, &home)?))
+            })
+            .collect();
         self.home = Some(home);
     }
 

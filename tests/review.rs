@@ -675,6 +675,92 @@ fn cachedir_row_heading_is_parent_and_name() {
     assert_eq!(r.path.as_deref(), Some("~/ask/dp/.ruff_cache"));
 }
 
+/// A project inside a git repo is headed by the repo's name, then the
+/// project's path in it; a linked worktree by its main repo's name, then the
+/// worktree folder. `home` itself is never the repo.
+#[test]
+fn project_row_heading_is_repo_name() {
+    let h = tempfile::TempDir::new().unwrap();
+    let o = tempfile::TempDir::new().unwrap();
+    let (home, out) = (h.path(), o.path());
+    for d in [".git", "src/frank/.git", "wt/agent-a1", "other/proj"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::create_dir_all(out.join("main/.git/worktrees/agent-a1")).unwrap();
+    let gitdir = out.join("main/.git/worktrees/agent-a1");
+    std::fs::write(
+        home.join("wt/agent-a1/.git"),
+        format!("gitdir: {}\n", gitdir.display()),
+    )
+    .unwrap();
+    let outside = out.join("main/pkg");
+    let projects = [
+        ("src/frank", "frank"),
+        ("src/frank/ui/portal", "frank · ui/portal"),
+        ("wt/agent-a1", "main · agent-a1"),
+        ("wt/agent-a1/web", "main · agent-a1/web"),
+        ("other/proj", "proj"),
+        ("~", "~"),
+        (outside.to_str().unwrap(), "main · pkg"),
+    ];
+    let entries = projects
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| {
+            let dir = match *title {
+                "~" => home.to_path_buf(),
+                t => home.join(t),
+            };
+            let target = dir.join("target");
+            at(
+                &format!("artifacts:{i}"),
+                title,
+                10,
+                &[target.to_str().unwrap()],
+            )
+        })
+        .collect();
+    let mut m = ReviewModel::new(plan(entries, vec![], vec![]));
+    m.set_home(home.into());
+    let rows = &m.groups(None)[0].rows;
+    for (i, (title, want)) in projects.iter().enumerate() {
+        let r = rows
+            .iter()
+            .find(|r| r.id == format!("artifacts:{i}"))
+            .unwrap();
+        assert_eq!(r.heading, *want, "heading for {title}");
+        assert_eq!(r.title, *title, "the terminal view keeps the title");
+    }
+}
+
+/// A worktree row is headed `repo · folder`; an orphan by its folder name.
+#[test]
+fn worktree_row_heading_is_repo_and_folder() {
+    let orphan = Entry {
+        kind: EntryKind::Object {
+            obj: Object::OrphanWorktree {
+                path: "/home/x/old-wt".into(),
+                fp: Fingerprint {
+                    dev: 1,
+                    ino: 1,
+                    newest_mtime: 0,
+                },
+            },
+        },
+        ..entry("artifacts:1", "artifacts", 5, true)
+    };
+    let mut m = ReviewModel::new(plan(
+        vec![worktree("artifacts:0", "/home/x/wt/agent-a1", 0), orphan],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let rows = &m.groups(None)[0].rows;
+    assert_eq!(rows[0].heading, "repo · agent-a1");
+    assert_eq!(rows[0].path.as_deref(), Some("~/wt/agent-a1"));
+    assert_eq!(rows[1].heading, "old-wt");
+}
+
 fn worktree(id: &str, path: &str, newest_mtime: i64) -> Entry {
     Entry {
         kind: EntryKind::Object {

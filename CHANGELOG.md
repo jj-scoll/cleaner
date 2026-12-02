@@ -20,9 +20,12 @@ entry here before tagging.
   (days, weeks, months or years) can be typed in as well.
 - Category buttons show each category's size instead of its item count,
   and wrap onto more lines instead of running off the edge.
-- Project artifact rows in the window are titled by the project's folder
-  name, with its path shown once below, followed by how many artifact
-  folders it holds. CACHEDIR.TAG folders are titled `parent/name`.
+- Project artifact rows in the window are titled by their git repository's
+  name, then the project's path in it (`frank · ui/portal`; in a linked
+  worktree, the worktree folder), or by the folder name outside a repo,
+  with its path shown once below, followed by how many artifact folders it
+  holds. CACHEDIR.TAG folders are titled `parent/name`. Worktree rows are
+  titled `repo · folder` instead of their full path.
 - The window's Clean confirmation lists the five biggest ticked items,
   with their sizes, and how many more there are.
 - The Age sort places worktrees by their last change, in the terminal view
