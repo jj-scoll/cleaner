@@ -7,6 +7,15 @@ published as its release notes.
 
 ## Unreleased
 
+### Fixed
+
+- "Delete with admin rights" no longer reports every pkexec refusal as
+  "cancelled or not authorized". It now says when no polkit agent serves the
+  window's login session, and the result dialog shows the `sudo rm` (and
+  `git worktree prune`) commands to copy into a terminal. A failed
+  authentication shows pkexec's own message, also when the window was
+  started from a terminal (pkexec no longer inherits it).
+
 ## v0.4.2 - 2026-12-02
 
 ### Fixed

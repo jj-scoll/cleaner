@@ -1,6 +1,6 @@
 mod common;
 
-use cleaner::admin::{delete, sudo_command};
+use cleaner::admin::{delete, fallback_commands, sudo_command};
 use cleaner::category::Outcome;
 use cleaner::config::Config;
 use cleaner::engine::Ctx;
@@ -67,7 +67,7 @@ fn one_pkexec_rm_for_all_paths() {
     let items = [item(h.join("a/.terragrunt-cache")), item(h.join("b/build"))];
     delete(&ctx, "p1", &items).unwrap();
     assert_eq!(
-        tools.interactive_calls(),
+        tools.calls(),
         vec![format!(
             "pkexec --disable-internal-agent /fake/bin/rm -rf --one-file-system -- {} {}",
             h.join("a/.terragrunt-cache").display(),
@@ -120,10 +120,94 @@ fn cancelled_prompt_is_skipped() {
     assert_eq!(
         report.results[0].1,
         Outcome::Skipped {
-            reason: "pkexec cancelled or not authorized".into()
+            reason: "pkexec cancelled".into()
         }
     );
     assert!(h.join("a/build").exists());
+}
+
+const NO_AGENT_STDERR: &str =
+    "Error executing command as another user: No authentication agent found.";
+
+/// pkexec exits 127 both when no polkit agent serves this login session and
+/// when authentication fails; only its stderr tells them apart.
+#[test]
+fn no_agent_is_named_and_gets_the_sudo_command() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    mkfile(&h.join("a/build/x"), 10);
+    mkfile(&h.join("b/build/x"), 10);
+    let tools = Arc::new(fake().respond("pkexec", err_out(127, NO_AGENT_STDERR)));
+    let ctx = ctx_with(h, tools);
+    let items = [item(h.join("a/build")), item(h.join("b/build"))];
+    let report = delete(&ctx, "p1", &items).unwrap();
+    for (_, o) in &report.results {
+        match o {
+            Outcome::Skipped { reason } => {
+                assert!(
+                    reason.contains("no polkit authentication agent"),
+                    "{reason}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let cmd = fallback_commands(&report).expect("a sudo command for the skipped paths");
+    let want = sudo_command(&[&h.join("a/build"), &h.join("b/build")]);
+    assert!(cmd.contains(&want), "{cmd}");
+}
+
+/// With `--disable-internal-agent` pkexec never reads the terminal, so it
+/// must not inherit it: its stderr (the no-agent message) has to be read,
+/// also when the window was started from a terminal.
+#[test]
+fn pkexec_does_not_take_the_terminal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    mkfile(&h.join("a/build/x"), 10);
+    let tools = Arc::new(fake().respond("pkexec", err_out(127, NO_AGENT_STDERR)));
+    let ctx = ctx_with(h, tools.clone());
+    delete(&ctx, "p1", &[item(h.join("a/build"))]).unwrap();
+    assert_eq!(tools.calls().len(), 1, "{:?}", tools.calls());
+    assert!(
+        tools.interactive_calls().is_empty(),
+        "{:?}",
+        tools.interactive_calls()
+    );
+}
+
+#[test]
+fn failed_authentication_is_not_called_cancelled() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    mkfile(&h.join("a/build/x"), 10);
+    let stderr = "Error executing command as another user: Not authorized";
+    let tools = Arc::new(fake().respond("pkexec", err_out(127, stderr)));
+    let ctx = ctx_with(h, tools);
+    let report = delete(&ctx, "p1", &[item(h.join("a/build"))]).unwrap();
+    match &report.results[..] {
+        [(_, Outcome::Skipped { reason })] => {
+            assert!(reason.starts_with("pkexec not authorized"), "{reason}");
+            assert!(reason.contains("Not authorized"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(fallback_commands(&report), None);
+}
+
+/// A worktree's sudo command is followed by the prune to run as you.
+#[test]
+fn no_agent_fallback_includes_worktree_prune() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    let (repo, wt) = repo_with_worktree(h);
+    let tools = Arc::new(fake().respond("pkexec", err_out(127, NO_AGENT_STDERR)));
+    let ctx = ctx_with(h, tools);
+    let report = delete(&ctx, "p1", &[wt_item(wt.clone())]).unwrap();
+    let cmd = fallback_commands(&report).unwrap();
+    assert!(cmd.contains(&sudo_command(&[&wt])), "{cmd}");
+    assert!(cmd.contains("worktree prune"), "{cmd}");
+    assert!(cmd.contains(&*repo.to_string_lossy()), "{cmd}");
 }
 
 /// Re-checked just before the prompt: nothing gone, swapped for a symlink

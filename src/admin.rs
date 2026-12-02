@@ -189,14 +189,24 @@ fn run_rm(ctx: &Ctx, paths: &[&Path]) -> Result<String, Outcome> {
     };
     // Only the window starts this. If it was launched from a terminal, pkexec
     // would otherwise put its own text prompt (password, FIDO touch) on that
-    // terminal instead of the desktop's polkit agent, and fail unseen.
+    // terminal instead of the desktop's polkit agent, and fail unseen. Not
+    // run_interactive either: pkexec needs no terminal, and its stderr says
+    // why it refused.
     let mut args: Vec<OsString> = vec!["--disable-internal-agent".into(), rm.into_os_string()];
     args.extend(RM_FLAGS.iter().map(OsString::from));
     args.extend(paths.iter().map(|p| p.as_os_str().to_os_string()));
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-    match ctx.tools.run_interactive("pkexec", &args, PKEXEC_TIMEOUT) {
-        Ok(out) if matches!(out.code, Some(126 | 127)) => {
-            Err(skipped("pkexec cancelled or not authorized"))
+    match ctx.tools.run("pkexec", &args, PKEXEC_TIMEOUT) {
+        // pkexec(1): 126 is a dismissed dialog; 127 is any other refusal,
+        // which only its message tells apart.
+        Ok(out) if out.code == Some(126) => Err(skipped("pkexec cancelled")),
+        Ok(out) if out.code == Some(127) => {
+            let msg = out.stderr.lines().map(str::trim).find(|l| !l.is_empty());
+            Err(match msg {
+                Some(m) if m.contains("No authentication agent") => skipped(NO_AGENT),
+                Some(m) => skipped(&format!("pkexec not authorized: {m}")),
+                None => skipped("pkexec not authorized"),
+            })
         }
         Ok(out) => Ok(out
             .stderr
@@ -217,6 +227,28 @@ fn run_rm(ctx: &Ctx, paths: &[&Path]) -> Result<String, Outcome> {
             error: e.to_string(),
         }),
     }
+}
+
+/// Why pkexec never asked: no polkit agent serves the window's login session.
+const NO_AGENT: &str = "no polkit authentication agent in this login session \
+    (start one from your compositor's autostart, or run the command below in a terminal)";
+
+/// For the items skipped because no polkit agent answered, the terminal
+/// commands that do the same: [`sudo_command`], then any worktree prunes.
+pub fn fallback_commands(report: &AdminReport) -> Option<String> {
+    let items: Vec<NeedsAdmin> = report
+        .results
+        .iter()
+        .filter(|(_, o)| matches!(o, Outcome::Skipped { reason } if reason == NO_AGENT))
+        .map(|(n, _)| n.clone())
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let paths: Vec<&Path> = items.iter().map(|n| n.path.as_path()).collect();
+    let mut cmds = vec![sudo_command(&paths)];
+    cmds.extend(prune_commands(&items));
+    Some(cmds.join("\n"))
 }
 
 /// "root" or "uid N".
