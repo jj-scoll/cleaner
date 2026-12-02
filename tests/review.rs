@@ -45,7 +45,43 @@ fn plan(entries: Vec<Entry>, report_only: Vec<Entry>, skipped: Vec<Skip>) -> Pla
         entries,
         skipped,
         report_only,
+        needs_admin: Vec::new(),
     }
+}
+
+/// The admin-rights confirmation: every path with its owner (they can't be
+/// measured as you, so no sizes), the five first, then how many more.
+#[test]
+fn admin_confirm_names_owner_and_path() {
+    let mut p = plan(vec![], vec![], vec![]);
+    p.needs_admin = (0..7)
+        .map(|k| cleaner::plan::NeedsAdmin {
+            category: "artifacts".into(),
+            path: format!("/home/x/w{k}/.terragrunt-cache").into(),
+            uid: if k == 1 { 232_071 } else { 0 },
+        })
+        .collect();
+    let mut m = ReviewModel::new(p);
+    m.set_home("/home/x".into());
+    assert_eq!(m.admin_count(), 7);
+    let c = m.admin_confirm();
+    assert_eq!(c.heading, "Delete 7 items with admin rights?");
+    assert_eq!(
+        c.body,
+        "Another user (root, or a container's user) owns files in these, so \
+         cleaner can't delete them as you. You'll be asked for your password \
+         once; then rm runs as root on exactly these paths. This cannot be undone."
+    );
+    let pair = |s: &str, n: &str| (s.to_string(), n.to_string());
+    assert_eq!(
+        c.biggest[..2],
+        [
+            pair("root", "~/w0/.terragrunt-cache"),
+            pair("uid 232071", "~/w1/.terragrunt-cache"),
+        ]
+    );
+    assert_eq!(c.biggest.len(), 5);
+    assert_eq!(c.more, 2);
 }
 
 fn ids(v: &[&str]) -> Vec<String> {

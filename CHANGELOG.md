@@ -6,6 +6,14 @@ entry here before tagging.
 
 ## Unreleased
 
+### Added
+- Folders skipped because another user owns files in them (root's
+  `.terragrunt-cache` from `sudo terragrunt`, a container's build output) are
+  listed under "Needs admin rights". `cleaner show` prints the `sudo rm`
+  command for them; the window's "Delete N with admin rights…" button deletes
+  them with one `pkexec rm -rf --one-file-system` prompt, after checking each
+  path again, and logs each one.
+
 ### Changed
 - The window's review page is one list across all categories, biggest first,
   with items under 10 MiB folded into a single line at the end. Each row

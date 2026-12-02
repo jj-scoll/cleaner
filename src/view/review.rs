@@ -820,6 +820,37 @@ impl ReviewModel {
         self.confirmation(filter, format!("Delete {}?", plural(n, "item")), body)
     }
 
+    /// How many paths only an admin-rights delete can remove.
+    pub fn admin_count(&self) -> usize {
+        self.plan.needs_admin.len()
+    }
+
+    /// The confirmation for deleting `needs_admin` with admin rights: owner
+    /// and path of the first five (they can't be measured as you, so no
+    /// sizes), then how many more.
+    pub fn admin_confirm(&self) -> Confirm {
+        const SHOWN: usize = 5;
+        let items = &self.plan.needs_admin;
+        Confirm {
+            heading: format!("Delete {} with admin rights?", plural(items.len(), "item")),
+            body: "Another user (root, or a container's user) owns files in these, so \
+                   cleaner can't delete them as you. You'll be asked for your password \
+                   once; then rm runs as root on exactly these paths. This cannot be undone."
+                .into(),
+            biggest: items
+                .iter()
+                .take(SHOWN)
+                .map(|n| {
+                    (
+                        crate::admin::owner(n.uid),
+                        shown_path(&n.path, self.home.as_deref()),
+                    )
+                })
+                .collect(),
+            more: items.len().saturating_sub(SHOWN),
+        }
+    }
+
     /// `heading` and `body` with the five biggest chosen entries.
     fn confirmation(&self, filter: &Filter, heading: String, body: String) -> Confirm {
         const SHOWN: usize = 5;

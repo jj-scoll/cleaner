@@ -101,6 +101,8 @@ fn foreign_owned_tagged_dir_skipped() {
         "{:?}",
         out.skipped
     );
+    assert_eq!(out.needs_admin.len(), 1, "{:?}", out.needs_admin);
+    assert_eq!(out.needs_admin[0].path, h.join("proj/out"));
 }
 
 #[test]

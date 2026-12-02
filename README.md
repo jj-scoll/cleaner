@@ -71,7 +71,7 @@ These hold on **every** deletion path, and each has tests:
 - **Re-validates at apply time.** Anything that changed since the plan was made is skipped.
 - **Judges age by mtime, never atime.**
 - **Counts hardlinks once,** so sizes are honest. "Freed" is measured from `statvfs` before and after, not estimated.
-- **Never runs as root.** It refuses to start with euid 0, and never offers a file it couldn't delete as you.
+- **Never runs as root.** It refuses to start with euid 0, and never offers a file it couldn't delete as you. Folders that hold another user's files (say, a `.terragrunt-cache` left by `sudo terragrunt`, or a container's build output) are skipped with the owner named. `cleaner show` prints the `sudo rm` command for them, and the window's **Delete with admin rights…** button runs that same `rm -rf --one-file-system` through one `pkexec` prompt, after checking each path again (still there, not a symlink, not protected, not tracked in git).
 - **Stays out of protected paths.** These include `.git`, any `vendored/` dir, AI-tool state (`~/.claude`, `~/.cursor`, …) and anything you add to `protect`.
 - **Read-only views stay read-only.** The disk map, the large-and-old report and the low-space check have no path to deletion.
 - **Gentle on the machine.** Scans run at `Nice=10` with idle IO priority, off the GUI thread.

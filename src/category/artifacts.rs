@@ -13,7 +13,7 @@ use crate::category::{Category, ScanCtx, ScanOutput, Why};
 use crate::fmt::plural;
 use crate::fsutil::measure::{InodeSet, measure_as, newest_mtime_excluding};
 use crate::fsutil::{BATCH, pool};
-use crate::plan::{Entry, EntryKind, Skip, Target, fingerprint};
+use crate::plan::{Entry, EntryKind, NeedsAdmin, Skip, Target, fingerprint};
 use crate::protect::Protector;
 
 const ID: &str = "artifacts";
@@ -224,25 +224,38 @@ fn skip(path: &Path, home: &Path, reason: &str) -> Skip {
     }
 }
 
-/// Measures and fingerprints `path` as `euid`. `Err(reason)` if it can't be
-/// deleted as you: files owned by another uid (root after `sudo`, a rootless
-/// container's uid), checked first so the owner is named, or unreadable dirs.
+/// Measures and fingerprints `path` as `euid`. `Err((reason, uid))` if it
+/// can't be deleted as you: files owned by another `uid` (root after `sudo`,
+/// a rootless container's uid), checked first so the owner is named, or
+/// unreadable dirs (`uid` `None`).
 fn measure_owned(
     path: &Path,
     seen: &mut InodeSet,
     euid: u32,
-) -> Result<(crate::fsutil::measure::Measure, crate::plan::Fingerprint), String> {
-    let m = measure_as(path, seen, euid).map_err(|e| format!("cannot measure: {e}"))?;
+) -> Result<(crate::fsutil::measure::Measure, crate::plan::Fingerprint), (String, Option<u32>)> {
+    let m = measure_as(path, seen, euid).map_err(|e| (format!("cannot measure: {e}"), None))?;
     if m.foreign > 0 {
-        return Err(crate::category::store::foreign_reason(
-            m.foreign_uid.unwrap_or(0),
-        ));
+        let uid = m.foreign_uid.unwrap_or(0);
+        return Err((crate::category::store::foreign_reason(uid), Some(uid)));
     }
     if m.errors > 0 {
-        return Err("partly unreadable".into());
+        return Err(("partly unreadable".into(), None));
     }
-    let fp = fingerprint(path).map_err(|e| format!("cannot fingerprint: {e}"))?;
+    let fp = fingerprint(path).map_err(|e| (format!("cannot fingerprint: {e}"), None))?;
     Ok((m, fp))
+}
+
+/// Records why `path` isn't offered; a foreign `uid` also lists it for an
+/// admin-rights delete.
+fn refuse(out: &mut ScanOutput, path: &Path, home: &Path, (reason, uid): (String, Option<u32>)) {
+    out.skipped.push(skip(path, home, &reason));
+    if let Some(uid) = uid {
+        out.needs_admin.push(NeedsAdmin {
+            category: ID.into(),
+            path: path.to_path_buf(),
+            uid,
+        });
+    }
 }
 
 /// True if `dir` is at or inside a protected path, so the walk must not
@@ -598,7 +611,7 @@ impl Category for Artifacts {
                             fp,
                         });
                     }
-                    Err(reason) => out.skipped.push(skip(a, ctx.home, &reason)),
+                    Err(why) => refuse(&mut out, a, ctx.home, why),
                 }
             }
             if ticked.0.is_empty() && unticked.0.is_empty() {
@@ -677,7 +690,7 @@ impl Category for Artifacts {
                         last_active: None,
                     });
                 }
-                Err(reason) => out.skipped.push(skip(&dir, ctx.home, &reason)),
+                Err(why) => refuse(&mut out, &dir, ctx.home, why),
             }
         }
         Ok(out)

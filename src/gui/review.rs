@@ -96,6 +96,7 @@ struct Inner {
     /// Set while rows are painted, so check handlers don't react.
     syncing: Cell<bool>,
     on_clean: RefCell<Option<OnClean>>,
+    on_admin: RefCell<Option<OnAdmin>>,
     on_sort: RefCell<Option<OnSort>>,
     root: gio::ListStore,
     tree: gtk::TreeListModel,
@@ -108,6 +109,7 @@ struct Inner {
 }
 
 type OnClean = Rc<dyn Fn(Vec<String>)>;
+type OnAdmin = Rc<dyn Fn(Vec<crate::plan::NeedsAdmin>)>;
 type OnSort = Box<dyn Fn(Sort)>;
 
 /// Owns the page widget; the page owns `Inner` (see `new`), so dropping this
@@ -761,6 +763,7 @@ impl ReviewPage {
             }),
             syncing: Cell::new(false),
             on_clean: RefCell::new(None),
+            on_admin: RefCell::new(None),
             on_sort: RefCell::new(None),
             root,
             tree: tree.clone(),
@@ -813,12 +816,27 @@ impl ReviewPage {
             .child(&clamp)
             .vexpand(true)
             .build();
-        // Same column as the list, so the button lines up with it.
+        // Paths another user owns files in: only root's rm can delete them.
+        let admin_count = model.borrow().admin_count();
+        let admin_button = gtk::Button::builder()
+            .label(format!("Delete {admin_count} with admin rights…"))
+            .tooltip_text("Another user owns files in these; asks for your password once")
+            .css_classes(["destructive-action", "pill"])
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .margin_start(12)
+            .visible(admin_count > 0)
+            .build();
+        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        buttons.append(&admin_button);
+        buttons.append(&clean_button);
+        clean_button.set_hexpand(admin_count == 0);
+        // Same column as the list, so the buttons line up with it.
         let bottom = adw::Clamp::builder()
             .maximum_size(860)
             .margin_top(12)
             .margin_bottom(12)
-            .child(&clean_button)
+            .child(&buttons)
             .build();
 
         let picker = gtk::DropDown::from_strings(&Sort::ALL.map(Sort::label));
@@ -893,6 +911,24 @@ impl ReviewPage {
             });
             dialog.present(Some(button));
         });
+        let w = weak.clone();
+        admin_button.connect_clicked(move |button| {
+            let Some(i) = w.upgrade() else { return };
+            let (confirm, items) = {
+                let m = i.model.borrow();
+                (m.admin_confirm(), m.plan().needs_admin.clone())
+            };
+            let dialog = confirm_dialog(&confirm);
+            let w = w.clone();
+            dialog.connect_response(Some("delete"), move |_, _| {
+                let Some(i) = w.upgrade() else { return };
+                let f = i.on_admin.borrow().clone();
+                if let Some(f) = f {
+                    f(items.clone());
+                }
+            });
+            dialog.present(Some(button));
+        });
 
         fill(&inner);
         sync(&inner);
@@ -928,5 +964,10 @@ impl ReviewPage {
     /// entry ids the current search and category chip show.
     pub fn connect_clean(&self, f: impl Fn(Vec<String>) + 'static) {
         *self.inner.on_clean.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// `f(items)` runs after the admin-rights confirmation's `Delete`.
+    pub fn connect_admin(&self, f: impl Fn(Vec<crate::plan::NeedsAdmin>) + 'static) {
+        *self.inner.on_admin.borrow_mut() = Some(Rc::new(f));
     }
 }

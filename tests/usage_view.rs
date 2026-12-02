@@ -91,6 +91,7 @@ fn plan(entries: Vec<Entry>, report_only: Vec<Entry>) -> Plan {
         entries,
         skipped: vec![],
         report_only,
+        needs_admin: Vec::new(),
     }
 }
 

@@ -47,6 +47,7 @@ fn plan_with(id: &str, entries: Vec<Entry>) -> Plan {
             reason: "git-tracked".into(),
         }],
         report_only: vec![],
+        needs_admin: Vec::new(),
     }
 }
 

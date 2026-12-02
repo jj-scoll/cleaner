@@ -138,6 +138,39 @@ fn foreign_owned_artifact_skipped() {
         "{:?}",
         out.skipped
     );
+    let admin: Vec<_> = out
+        .needs_admin
+        .iter()
+        .map(|n| (n.category.as_str(), n.path.clone(), n.uid))
+        .collect();
+    assert_eq!(
+        admin,
+        vec![("artifacts", h.join("p1/target"), common::my_uid())]
+    );
+}
+
+/// Unreadable but your own: no admin rights needed, so not listed for them.
+#[test]
+fn unreadable_own_artifact_not_listed_for_admin() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return; // root reads mode 000 dirs anyway
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    mkfile(&h.join("p1/Cargo.toml"), 10);
+    mkfile(&h.join("p1/target/debug/bin"), 1000);
+    let locked = h.join("p1/target/debug");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = scan(h);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped.iter().any(|s| s.reason == "partly unreadable"),
+        "{:?}",
+        out.skipped
+    );
+    assert!(out.needs_admin.is_empty(), "{:?}", out.needs_admin);
 }
 
 #[test]

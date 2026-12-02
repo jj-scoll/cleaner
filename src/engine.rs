@@ -128,6 +128,7 @@ pub fn build_plan_with(
         entries: Vec::new(),
         skipped: Vec::new(),
         report_only: Vec::new(),
+        needs_admin: Vec::new(),
     };
     let total = cats.len();
     let mut found = 0;
@@ -161,6 +162,7 @@ pub fn build_plan_with(
         plan.report_only
             .extend(out.report_only.into_iter().map(&mut number));
         plan.skipped.extend(out.skipped);
+        plan.needs_admin.extend(out.needs_admin);
     }
     plan.skipped
         .extend(root_skips(&ctx.config, &ctx.paths.home));
@@ -621,4 +623,16 @@ pub fn apply_selected(
 ) -> anyhow::Result<RunReport> {
     let ctx = make_ctx(paths, config, jiff::Timestamp::now().as_second());
     apply_plan_with(&ctx, &registry(config), plan, ids, progress)
+}
+
+/// Deletes `items` of plan `plan_id` with admin rights, as of now
+/// (`admin::delete` takes the run lock).
+pub fn admin_delete(
+    paths: &Paths,
+    config: &Config,
+    plan_id: &str,
+    items: &[crate::plan::NeedsAdmin],
+) -> anyhow::Result<crate::admin::AdminReport> {
+    let ctx = make_ctx(paths, config, jiff::Timestamp::now().as_second());
+    crate::admin::delete(&ctx, plan_id, items)
 }

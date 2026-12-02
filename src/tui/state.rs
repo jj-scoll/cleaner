@@ -411,6 +411,7 @@ pub(crate) mod tests {
                 title: "docker".into(),
                 reason: "daemon not running".into(),
             }],
+            needs_admin: Vec::new(),
         }
     }
 

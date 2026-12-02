@@ -48,6 +48,7 @@ fn plan(entries: Vec<Entry>) -> Plan {
         entries,
         skipped: vec![],
         report_only: vec![],
+        needs_admin: vec![],
     }
 }
 
@@ -648,6 +649,65 @@ fn review_confirm_lists_biggest() {
     assert_eq!(cell(0, 1).as_deref(), Some("20.0 MiB"));
     assert_eq!(cell(1, 1).as_deref(), Some("small"));
     assert_eq!(cell(1, 2), None, "no 'and N more' line for two items");
+}
+
+/// Paths only root can delete get their own button, shown only when there
+/// are some; it asks first with owner and path, then calls `connect_admin`.
+fn review_admin_button() {
+    let mut p = plan(vec![entry("trash:0", "trash", 20 * MIB, true)]);
+    p.needs_admin = vec![
+        cleaner::plan::NeedsAdmin {
+            category: "artifacts".into(),
+            path: "/w/a/.terragrunt-cache".into(),
+            uid: 0,
+        },
+        cleaner::plan::NeedsAdmin {
+            category: "caches".into(),
+            path: "/w/c".into(),
+            uid: 232_071,
+        },
+    ];
+    let m = model(p);
+    let page = ReviewPage::new(m.clone(), None);
+    let _win = on_screen(&page);
+    let b = button(&page, "Delete 2 with admin rights…");
+    assert!(b.is_visible() && b.is_sensitive());
+    let asked = Rc::new(RefCell::new(None));
+    let a = asked.clone();
+    page.connect_admin(move |items| *a.borrow_mut() = Some(items));
+    b.emit_clicked();
+    pump(100);
+    // On a plain gtk::Window, adw shows the dialog in a toplevel of its own.
+    let dialog = gtk::Window::list_toplevels()
+        .iter()
+        .flat_map(|w| all::<adw::AlertDialog>(w.upcast_ref()))
+        .next()
+        .expect("a confirmation dialog");
+    assert_eq!(
+        dialog.heading().as_deref(),
+        Some("Delete 2 items with admin rights?")
+    );
+    assert_eq!(dialog.response_label("delete"), "Delete");
+    // The handler listens on the detailed `response::delete`.
+    dialog.emit_by_name_with_details::<()>(
+        "response",
+        gtk::glib::Quark::from_str("delete"),
+        &[&"delete"],
+    );
+    let items = asked.borrow_mut().take().expect("connect_admin called");
+    assert_eq!(items.len(), 2);
+
+    let none = ReviewPage::new(
+        model(plan(vec![entry("trash:0", "trash", 20 * MIB, true)])),
+        None,
+    );
+    let _win2 = on_screen(&none);
+    assert!(
+        all::<gtk::Button>(none.page().upcast_ref())
+            .iter()
+            .all(|b| !b.is_visible() || !b.label().is_some_and(|l| l.contains("admin"))),
+        "no admin button without needs_admin"
+    );
 }
 
 fn review_all_small_plan() {
@@ -1321,6 +1381,7 @@ fn main() {
         ("review_select_older_custom", review_select_older_custom),
         ("review_project_row_heading", review_project_row_heading),
         ("review_confirm_lists_biggest", review_confirm_lists_biggest),
+        ("review_admin_button", review_admin_button),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

@@ -117,6 +117,21 @@ pub fn foreign_skip(
     })
 }
 
+/// `found`'s foreign-owned units, for an admin-rights delete.
+pub fn needs_admin<'a>(
+    category: &'a str,
+    found: &'a Evaluated,
+) -> impl Iterator<Item = crate::plan::NeedsAdmin> + 'a {
+    found
+        .foreign
+        .iter()
+        .map(move |(path, uid)| crate::plan::NeedsAdmin {
+            category: category.into(),
+            path: path.clone(),
+            uid: *uid,
+        })
+}
+
 /// The units of `rule` that match at the current euid; see [`evaluate_as`].
 pub fn evaluate(rule: &StoreRule, now: i64, prot: &Protector, seen: &mut InodeSet) -> Vec<Match> {
     evaluate_as(rule, now, prot, seen, rustix::process::geteuid().as_raw()).matches
@@ -567,6 +582,7 @@ pub fn scan_stores(
             let found = evaluate_as(&rule, ctx.now, ctx.protector, seen, ctx.euid);
             out.skipped
                 .extend(foreign_skip(category, &rule, &found, ctx.home));
+            out.needs_admin.extend(needs_admin(category, &found));
             let matches = found.matches;
             if matches.is_empty() {
                 continue;
