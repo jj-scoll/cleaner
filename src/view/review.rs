@@ -44,6 +44,58 @@ pub struct Group {
     pub report_only: Vec<Row>,
 }
 
+/// Offered entries below this size fold into one line at the end of the
+/// ranked list.
+pub const SMALL_BYTES: u64 = 10 * 1024 * 1024;
+
+/// The review page's one list, every category together, for one `Filter`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ranked {
+    /// Offered entries of at least `SMALL_BYTES`, in the model's sort.
+    pub rows: Vec<Row>,
+    /// Offered entries below `SMALL_BYTES`, in the same sort.
+    pub small: Vec<Row>,
+    /// Report-only entries: never selected.
+    pub not_offered: Vec<Row>,
+    pub skipped: Vec<Skip>,
+}
+
+impl Ranked {
+    /// "262 small items under 10.0 MiB · 913.2 MiB · 3 ticked" (no
+    /// "ticked" part when none is); `None` without small entries.
+    pub fn tail_label(&self) -> Option<String> {
+        if self.small.is_empty() {
+            return None;
+        }
+        let n = self.small.len();
+        let mut s = format!(
+            "{n} small {} under {} · {}",
+            if n == 1 { "item" } else { "items" },
+            human_bytes(SMALL_BYTES),
+            human_bytes(self.small.iter().map(|r| r.bytes).sum())
+        );
+        let ticked = self.small.iter().filter(|r| r.selected).count();
+        if ticked > 0 {
+            s.push_str(&format!(" · {ticked} ticked"));
+        }
+        Some(s)
+    }
+
+    /// "Not offered (107)": report-only and skipped rows; `None` without any.
+    pub fn not_offered_label(&self) -> Option<String> {
+        let n = self.not_offered.len() + self.skipped.len();
+        (n > 0).then(|| format!("Not offered ({n})"))
+    }
+}
+
+/// A category filter button: `None` is "All".
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chip {
+    pub category: Option<String>,
+    /// The category's name and how many offered entries it has.
+    pub label: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
     pub heading: String,
@@ -382,6 +434,94 @@ impl ReviewModel {
                 })
             })
             .collect()
+    }
+
+    /// The `entries` `f` keeps, in the model's sort.
+    fn sorted<'a>(&self, entries: &'a [Entry], f: &Filter) -> Vec<&'a Entry> {
+        let mut v: Vec<&Entry> = entries.iter().filter(|e| self.matches(e, f)).collect();
+        self.sort.apply(&mut v);
+        v
+    }
+
+    /// Every category in one list, filtered by `f`, in the model's sort.
+    pub fn ranked(&self, f: &Filter) -> Ranked {
+        let (rows, small): (Vec<Row>, Vec<Row>) = self
+            .sorted(&self.plan.entries, f)
+            .into_iter()
+            .map(|e| self.row(e, self.selected.contains(&e.id)))
+            .partition(|r| r.bytes >= SMALL_BYTES);
+        let not_offered = self
+            .sorted(&self.plan.report_only, f)
+            .into_iter()
+            .map(|e| self.row(e, false))
+            .collect();
+        let needle = f.search.to_lowercase();
+        let skipped = self
+            .plan
+            .skipped
+            .iter()
+            .filter(|s| in_filter(&s.category, f.category.as_deref()))
+            .filter(|s| s.title.to_lowercase().contains(&needle))
+            .cloned()
+            .collect();
+        Ranked {
+            rows,
+            small,
+            not_offered,
+            skipped,
+        }
+    }
+
+    /// "All" with every offered entry, then one chip per category that has
+    /// any row (offered, report-only or skipped), in category order.
+    pub fn chips(&self) -> Vec<Chip> {
+        let p = &self.plan;
+        let mut chips = vec![Chip {
+            category: None,
+            label: format!("All {}", p.entries.len()),
+        }];
+        for c in category_order(p) {
+            let offered = p.entries.iter().filter(|e| e.category == c).count();
+            let any = offered > 0
+                || p.report_only.iter().any(|e| e.category == c)
+                || p.skipped.iter().any(|s| s.category == c);
+            if any {
+                chips.push(Chip {
+                    label: format!("{} {offered}", category_label(&c)),
+                    category: Some(c),
+                });
+            }
+        }
+        chips
+    }
+
+    /// The offered entries `f` shows; small ones only while the tail is open.
+    fn shown<'a>(&'a self, f: &'a Filter, tail_open: bool) -> impl Iterator<Item = &'a Entry> {
+        self.plan
+            .entries
+            .iter()
+            .filter(move |e| self.matches(e, f) && (tail_open || e.bytes >= SMALL_BYTES))
+    }
+
+    /// Selects or deselects every entry on screen for `f`: those in the
+    /// folded tail only while it is open.
+    pub fn set_shown(&mut self, f: &Filter, tail_open: bool, on: bool) {
+        let ids: Vec<String> = self.shown(f, tail_open).map(|e| e.id.clone()).collect();
+        for id in ids {
+            self.set(&id, on);
+        }
+    }
+
+    /// Every entry on screen for `f` is selected (false when none is shown).
+    pub fn all_shown_selected(&self, f: &Filter, tail_open: bool) -> bool {
+        let mut any = false;
+        for e in self.shown(f, tail_open) {
+            if !self.selected.contains(&e.id) {
+                return false;
+            }
+            any = true;
+        }
+        any
     }
 
     /// Selects or deselects one plan entry; other ids are ignored.

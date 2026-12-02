@@ -645,3 +645,166 @@ fn short_age_days() {
     assert_eq!(short_age(0, 214 * 86_400 + 5), "214 d");
     assert_eq!(short_age(10, 0), "0 d");
 }
+
+const MIB: u64 = 1024 * 1024;
+
+#[test]
+fn ranked_is_one_list_by_size() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            Entry {
+                title: "b fifty".into(),
+                ..entry("trash:0", "trash", 50 * MIB, true)
+            },
+            Entry {
+                title: "c twenty".into(),
+                ..entry("caches:0", "caches", 20 * MIB, false)
+            },
+            Entry {
+                title: "a thirty".into(),
+                ..entry("artifacts:0", "artifacts", 30 * MIB, false)
+            },
+        ],
+        vec![],
+        vec![],
+    ));
+    let r = m.ranked(&Filter::default());
+    assert_eq!(titles(&r.rows), ["b fifty", "a thirty", "c twenty"]);
+    assert!(r.small.is_empty());
+    assert_eq!(r.tail_label(), None);
+    m.set_sort(Sort::Name);
+    let r = m.ranked(&Filter::default());
+    assert_eq!(titles(&r.rows), ["a thirty", "b fifty", "c twenty"]);
+    let r = m.ranked(&Filter::category("caches"));
+    assert_eq!(titles(&r.rows), ["c twenty"]);
+}
+
+#[test]
+fn small_entries_fold_into_tail() {
+    let m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 1024, true),
+            entry("trash:1", "trash", 1024, false),
+            entry("trash:2", "trash", 20 * MIB, false),
+        ],
+        vec![],
+        vec![],
+    ));
+    let r = m.ranked(&Filter::default());
+    assert_eq!(r.rows.len(), 1);
+    assert_eq!(r.small.len(), 2);
+    assert_eq!(
+        r.tail_label().as_deref(),
+        Some("2 small items under 10.0 MiB · 2.0 KiB · 1 ticked")
+    );
+    assert_eq!(m.selected_ids(&Filter::default()), ids(&["trash:0"]));
+    let r = m.ranked(&search("trash:1"));
+    assert_eq!(
+        r.tail_label().as_deref(),
+        Some("1 small item under 10.0 MiB · 1.0 KiB")
+    );
+    assert!(r.rows.is_empty());
+}
+
+#[test]
+fn all_small_goes_to_tail() {
+    let m = ReviewModel::new(plan(
+        vec![entry("trash:0", "trash", 10, false)],
+        vec![],
+        vec![],
+    ));
+    let r = m.ranked(&Filter::default());
+    assert!(r.rows.is_empty());
+    assert!(r.tail_label().is_some());
+    let empty = ReviewModel::new(plan(vec![], vec![], vec![]));
+    let r = empty.ranked(&Filter::default());
+    assert_eq!((r.tail_label(), r.not_offered_label()), (None, None));
+}
+
+#[test]
+fn not_offered_collects_report_and_skipped() {
+    let skip = |c: &str| Skip {
+        category: c.into(),
+        title: format!("locked {c}"),
+        reason: "in use".into(),
+    };
+    let m = ReviewModel::new(plan(
+        vec![],
+        vec![entry("idle_folders:0", "idle_folders", 999, false)],
+        vec![skip("trash"), skip("caches")],
+    ));
+    let r = m.ranked(&Filter::default());
+    assert_eq!(r.not_offered_label().as_deref(), Some("Not offered (3)"));
+    let r = m.ranked(&Filter::category("trash"));
+    assert_eq!(r.not_offered_label().as_deref(), Some("Not offered (1)"));
+    assert_eq!(r.skipped[0].title, "locked trash");
+    let r = m.ranked(&search("LOCKED CACHES"));
+    assert_eq!(r.skipped.len(), 1);
+    assert!(r.not_offered.is_empty());
+}
+
+#[test]
+fn chips_count_entries() {
+    let m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 10, true),
+            entry("trash:1", "trash", 10, true),
+            entry("caches:0", "caches", 10, true),
+        ],
+        vec![],
+        vec![Skip {
+            category: "docker".into(),
+            title: "x".into(),
+            reason: "y".into(),
+        }],
+    ));
+    let chips = m.chips();
+    assert_eq!(chips[0].category, None);
+    assert_eq!(chips[0].label, "All 3");
+    let cats: Vec<_> = chips[1..]
+        .iter()
+        .map(|c| c.category.clone().unwrap())
+        .collect();
+    let groups: Vec<_> = m.groups(None).into_iter().map(|g| g.category).collect();
+    assert_eq!(cats, groups, "same order as the categories");
+    let label = |c: &str| {
+        chips
+            .iter()
+            .find(|x| x.category.as_deref() == Some(c))
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!(label("trash"), "Trash 2");
+    assert_eq!(label("caches"), "Tool caches 1");
+    assert_eq!(label("docker"), "Docker 0");
+}
+
+#[test]
+fn select_shown_skips_closed_tail() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 20 * MIB, true),
+            entry("trash:1", "trash", 1024, true),
+            entry("caches:0", "caches", 20 * MIB, true),
+        ],
+        vec![],
+        vec![],
+    ));
+    let f = Filter::category("trash");
+    assert!(m.all_shown_selected(&f, false));
+    m.set_shown(&f, false, false);
+    assert_eq!(
+        m.selected_ids(&Filter::default()),
+        ids(&["trash:1", "caches:0"])
+    );
+    assert!(!m.all_shown_selected(&f, false));
+    m.set_shown(&f, true, false);
+    assert_eq!(m.selected_ids(&Filter::default()), ids(&["caches:0"]));
+    m.set_shown(&f, true, true);
+    assert_eq!(
+        m.selected_ids(&Filter::default()),
+        ids(&["trash:0", "trash:1", "caches:0"])
+    );
+    assert!(!m.all_shown_selected(&search("nothing matches"), true));
+}
