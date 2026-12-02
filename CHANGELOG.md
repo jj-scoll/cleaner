@@ -4,6 +4,18 @@ Notable changes to cleaner. The release workflow publishes the section whose
 heading matches the tag (`## v0.2.0 …`) as that release's notes, so add an
 entry here before tagging.
 
+## Unreleased
+
+### Changed
+- The window's review page is one list across all categories, biggest first,
+  with items under 10 MiB folded into a single line at the end. Each row
+  shows its category, real path and how long since it was last touched.
+  Search (names and paths) and category buttons narrow the list, and Clean
+  acts only on the ticked items they show. "Select all shown" replaces the
+  per-category select-all. Long plans scroll smoothly: only the rows on
+  screen are built.
+- The Age sort places worktrees by their last change instead of last.
+
 ## v0.3.3 - 2026-12-01
 
 ### Changed

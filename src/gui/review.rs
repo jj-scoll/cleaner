@@ -547,7 +547,7 @@ fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
     for chip in i.model.borrow().chips() {
         let b = gtk::ToggleButton::builder()
             .label(&chip.label)
-            .css_classes(["pill", "small"])
+            .css_classes(["chip"])
             .active(chip.category == initial)
             .build();
         match &first {

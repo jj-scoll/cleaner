@@ -37,6 +37,7 @@ const CSS: &str = "
 levelbar.success block.filled { background-color: @success_bg_color; }
 levelbar.warning block.filled { background-color: @warning_bg_color; }
 levelbar.error block.filled { background-color: @error_bg_color; }
+button.chip { padding: 2px 10px; min-height: 26px; border-radius: 999px; font-size: smaller; }
 label.tag { padding: 1px 8px; border-radius: 999px; font-size: smaller; font-weight: bold;
             background-color: alpha(currentColor, 0.12); }
 ";
