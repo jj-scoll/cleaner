@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.4.2 - 2026-12-02
+
 ### Fixed
 - "Delete with admin rights" asks through the desktop's polkit dialog even
   when the window was started from a terminal. Before, pkexec put its
