@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.4.1 - 2026-12-02
+
 ### Fixed
 - Finished git worktrees holding files owned by another user (root's
   `github-runner/*.zip` after a `sudo terraform` run) are skipped with the
