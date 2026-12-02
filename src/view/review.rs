@@ -59,12 +59,12 @@ pub const OLDER_THAN: [(&str, i64); 4] = [
 /// The units a custom "Select older than" period can be typed in.
 pub const PERIOD_UNITS: [&str; 4] = ["days", "weeks", "months", "years"];
 
-/// Whole days in `n` of `unit` (one of `PERIOD_UNITS`; a month is 30 days,
-/// a year 365). Any other unit counts as days.
+/// Whole days in `n` of `unit` (one of `PERIOD_UNITS`; a year is 365 days,
+/// a month a twelfth of that, rounded down). Any other unit counts as days.
 pub fn period_days(n: i64, unit: &str) -> i64 {
     match unit {
         "weeks" => n * 7,
-        "months" => n * 30,
+        "months" => n * 365 / 12,
         "years" => n * 365,
         _ => n,
     }

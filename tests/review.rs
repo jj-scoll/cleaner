@@ -889,5 +889,8 @@ fn period_days_converts_units() {
     assert_eq!(period_days(45, "days"), 45);
     assert_eq!(period_days(3, "weeks"), 21);
     assert_eq!(period_days(2, "months"), 60);
+    // A month is a twelfth of a year, so 6 and 12 months match the presets.
+    assert_eq!(period_days(6, "months"), 182);
+    assert_eq!(period_days(12, "months"), 365);
     assert_eq!(period_days(1, "years"), 365);
 }
