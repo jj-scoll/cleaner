@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.4.3 - 2026-12-02
+
 ### Fixed
 
 - "Delete with admin rights" no longer reports every pkexec refusal as
