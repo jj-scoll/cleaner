@@ -107,6 +107,39 @@ fn finds_rust_and_node() {
     assert_eq!(targets(p2), vec![h.join("p2/node_modules")]);
 }
 
+/// A build dir holding another user's files (root after `sudo terragrunt`,
+/// a rootless container's uid) can't be deleted as you: skipped, not offered.
+#[test]
+fn foreign_owned_artifact_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    mkfile(&h.join("p1/Cargo.toml"), 10);
+    mkfile(&h.join("p1/target/debug/bin"), 1000);
+
+    let cfg = Config::default();
+    let protector = Protector::new(h, &cfg.protect);
+    let tools = common::FakeRunner::new();
+    let ctx = ScanCtx {
+        home: h,
+        now: now(),
+        config: &cfg,
+        protector: &protector,
+        tools: &tools,
+        euid: common::my_uid() + 1,
+        usage: None,
+        hold: None,
+    };
+    let out = Artifacts.scan(&ctx, &mut InodeSet::default()).unwrap();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped
+            .iter()
+            .any(|s| s.title.ends_with("p1/target") && s.reason.contains("owned by uid")),
+        "{:?}",
+        out.skipped
+    );
+}
+
 #[test]
 fn build_without_marker_ignored() {
     let tmp = tempfile::tempdir().unwrap();

@@ -35,6 +35,13 @@ entry here before tagging.
 - The GUI now needs libadwaita 1.7 or newer (was 1.6): Debian 13,
   Ubuntu 25.04, Fedora 42 or later.
 
+### Fixed
+- Build artifacts and `CACHEDIR.TAG` caches holding files owned by another
+  user (root after `sudo terragrunt`, a rootless container's uid) or
+  unreadable folders are skipped with the reason, like every other
+  category, instead of being offered and then failing to delete on every
+  run.
+
 ## v0.3.3 - 2026-12-01
 
 ### Changed
