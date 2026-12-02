@@ -13,7 +13,7 @@ use cleaner::object::{Object, Operation};
 use cleaner::paths::Paths;
 use cleaner::plan::{Entry, EntryKind, Plan, Target, fingerprint};
 use cleaner::protect::Protector;
-use cleaner::view::review::ReviewModel;
+use cleaner::view::review::{Filter, ReviewModel};
 use common::{mkfile, now, set_age};
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -259,6 +259,7 @@ fn objects_and_operations_are_never_held() {
         entries: vec![entry.clone()],
         skipped: vec![],
         report_only: vec![],
+        needs_admin: vec![],
     };
     let report = apply_plan(&ctx, &registry(&ctx.config), &plan, &["nix:0".into()]).unwrap();
     assert!(
@@ -759,6 +760,7 @@ fn preview_says_what_each_entry_will_do() {
         entries: vec![a.clone(), docker],
         skipped: vec![],
         report_only: vec![],
+        needs_admin: vec![],
     };
     let off = HoldCfg::default();
     assert_eq!(hold::preview(&plan, &paths.hold_dir, &off), None);
@@ -802,6 +804,7 @@ fn confirm_text_names_held_skipped_and_permanent() {
         entries: vec![a, b, gens],
         skipped: vec![],
         report_only: vec![],
+        needs_admin: vec![],
     };
     let mut m = ReviewModel::new(plan);
     let mut fates = BTreeMap::new();
@@ -812,7 +815,7 @@ fn confirm_text_names_held_skipped_and_permanent() {
     );
     fates.insert("nix:0".to_string(), Fate::Permanent);
     m.set_hold(Some(Preview { days: 7, fates }));
-    let c = m.confirm(None);
+    let c = m.confirm(&Filter::default());
     assert_eq!(c.heading, "Clean 3 items?");
     for want in [
         "1 item (1.0 MiB) will move to the holding area for 7 days",
@@ -905,6 +908,7 @@ fn an_item_on_another_filesystem_is_skipped_never_copied_or_deleted() {
                 entries: vec![item_entry("artifacts:0", &item, 4096)],
                 skipped: vec![],
                 report_only: vec![],
+                needs_admin: vec![],
             };
             let report =
                 apply_plan(&ctx, &registry(&ctx.config), &plan, &["artifacts:0".into()]).unwrap();

@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 
 use crate::category::{Category, ScanCtx, ScanOutput, Why};
 use crate::fmt::plural;
-use crate::fsutil::measure::{InodeSet, measure, newest_mtime_excluding};
+use crate::fsutil::measure::{InodeSet, measure_as, newest_mtime_excluding};
 use crate::fsutil::{BATCH, pool};
-use crate::plan::{Entry, EntryKind, Skip, Target, fingerprint};
+use crate::plan::{Entry, EntryKind, NeedsAdmin, Skip, Target, fingerprint};
 use crate::protect::Protector;
 
 const ID: &str = "artifacts";
@@ -221,6 +221,40 @@ fn skip(path: &Path, home: &Path, reason: &str) -> Skip {
         category: ID.into(),
         title: crate::paths::tilde(path, home),
         reason: reason.into(),
+    }
+}
+
+/// Measures and fingerprints `path` as `euid`. `Err((reason, uid))` if it
+/// can't be deleted as you: files owned by another `uid` (root after `sudo`,
+/// a rootless container's uid), checked first so the owner is named, or
+/// unreadable dirs (`uid` `None`).
+fn measure_owned(
+    path: &Path,
+    seen: &mut InodeSet,
+    euid: u32,
+) -> Result<(crate::fsutil::measure::Measure, crate::plan::Fingerprint), (String, Option<u32>)> {
+    let m = measure_as(path, seen, euid).map_err(|e| (format!("cannot measure: {e}"), None))?;
+    if m.foreign > 0 {
+        let uid = m.foreign_uid.unwrap_or(0);
+        return Err((crate::category::store::foreign_reason(uid), Some(uid)));
+    }
+    if m.errors > 0 {
+        return Err(("partly unreadable".into(), None));
+    }
+    let fp = fingerprint(path).map_err(|e| (format!("cannot fingerprint: {e}"), None))?;
+    Ok((m, fp))
+}
+
+/// Records why `path` isn't offered; a foreign `uid` also lists it for an
+/// admin-rights delete.
+fn refuse(out: &mut ScanOutput, path: &Path, home: &Path, (reason, uid): (String, Option<u32>)) {
+    out.skipped.push(skip(path, home, &reason));
+    if let Some(uid) = uid {
+        out.needs_admin.push(NeedsAdmin {
+            category: ID.into(),
+            path: path.to_path_buf(),
+            uid,
+        });
     }
 }
 
@@ -555,7 +589,7 @@ impl Category for Artifacts {
             let mut unticked = (Vec::new(), 0u64);
             let mut unticked_ecos: Vec<&str> = Vec::new();
             for a in &p.artifacts {
-                match measure(a, seen).and_then(|m| Ok((m, fingerprint(a)?))) {
+                match measure_owned(a, seen, ctx.euid) {
                     Ok((m, fp)) => {
                         let side = if p.unticked.contains(a) {
                             let name = a.file_name().unwrap_or_default();
@@ -577,9 +611,7 @@ impl Category for Artifacts {
                             fp,
                         });
                     }
-                    Err(e) => out
-                        .skipped
-                        .push(skip(a, ctx.home, &format!("cannot measure: {e}"))),
+                    Err(why) => refuse(&mut out, a, ctx.home, why),
                 }
             }
             if ticked.0.is_empty() && unticked.0.is_empty() {
@@ -640,7 +672,7 @@ impl Category for Artifacts {
             }
         }
         for dir in tagged {
-            match measure(&dir, seen).and_then(|m| Ok((m, fingerprint(&dir)?))) {
+            match measure_owned(&dir, seen, ctx.euid) {
                 Ok((m, fp)) => {
                     let days = (ctx.now - newest_mtime_excluding(&dir, &|_| false)).max(0) / 86_400;
                     out.entries.push(Entry {
@@ -658,9 +690,7 @@ impl Category for Artifacts {
                         last_active: None,
                     });
                 }
-                Err(e) => out
-                    .skipped
-                    .push(skip(&dir, ctx.home, &format!("cannot measure: {e}"))),
+                Err(why) => refuse(&mut out, &dir, ctx.home, why),
             }
         }
         Ok(out)

@@ -104,6 +104,16 @@ pub struct Skip {
     pub reason: String,
 }
 
+/// A path the scan would offer but for files in it owned by another user
+/// (`uid`: root after `sudo`, a rootless container's uid). It is also in
+/// `skipped`; only an admin-rights delete (`crate::admin`) can remove it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct NeedsAdmin {
+    pub category: String,
+    pub path: PathBuf,
+    pub uid: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Plan {
     pub id: String,
@@ -111,6 +121,8 @@ pub struct Plan {
     pub entries: Vec<Entry>,
     pub skipped: Vec<Skip>,
     pub report_only: Vec<Entry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs_admin: Vec<NeedsAdmin>,
 }
 
 impl Plan {

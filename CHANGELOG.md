@@ -4,6 +4,52 @@ Notable changes to cleaner. The release workflow publishes the section whose
 heading matches the tag (`## v0.2.0 …`) as that release's notes, so add an
 entry here before tagging.
 
+## Unreleased
+
+### Added
+- Folders skipped because another user owns files in them (root's
+  `.terragrunt-cache` from `sudo terragrunt`, a container's build output) are
+  listed under "Needs admin rights". `cleaner show` prints the `sudo rm`
+  command for them; the window's "Delete N with admin rights…" button deletes
+  them with one `pkexec rm -rf --one-file-system` prompt, after checking each
+  path again, and logs each one.
+
+### Changed
+- The window's review page is one list across all categories, biggest first,
+  with items under 10 MiB folded into a single line at the end. Each row
+  shows its category, real path and how long since it was last touched.
+  Search (names and paths) and category buttons narrow the list, and Clean
+  acts only on the ticked items they show. "Select all shown" replaces the
+  per-category select-all. Long plans scroll smoothly: only the rows on
+  screen are built.
+- A "Select older than" menu ticks exactly the shown items last touched
+  30 days, 90 days, 6 months or a year ago or more, and unticks the rest
+  shown. Items with no known age are never ticked by it. A custom period
+  (days, weeks, months or years) can be typed in as well.
+- Category buttons show each category's size instead of its item count,
+  and wrap onto more lines instead of running off the edge.
+- Project artifact rows in the window are titled by their git repository,
+  named from its `origin` remote (else its folder name), then the
+  project's path in it (`frank · ui/portal`; in a linked worktree, its
+  branch first), or by the folder name outside a repo, with its path shown
+  once below, followed by how many artifact folders it holds. CACHEDIR.TAG
+  folders are titled the same way inside a repo
+  (`ask · agent-reports/.ruff_cache`), else `parent/name`. Worktree rows are
+  titled `repo · branch` instead of their full path.
+- The window's Clean confirmation lists the five biggest ticked items,
+  with their sizes, and how many more there are.
+- The Age sort places worktrees by their last change, in the terminal view
+  too, instead of putting them all at the end.
+- The GUI now needs libadwaita 1.7 or newer (was 1.6): Debian 13,
+  Ubuntu 25.04, Fedora 42 or later.
+
+### Fixed
+- Build artifacts and `CACHEDIR.TAG` caches holding files owned by another
+  user (root after `sudo terragrunt`, a rootless container's uid) or
+  unreadable folders are skipped with the reason, like every other
+  category, instead of being offered and then failing to delete on every
+  run.
+
 ## v0.3.3 - 2026-12-01
 
 ### Changed

@@ -107,6 +107,72 @@ fn finds_rust_and_node() {
     assert_eq!(targets(p2), vec![h.join("p2/node_modules")]);
 }
 
+/// A build dir holding another user's files (root after `sudo terragrunt`,
+/// a rootless container's uid) can't be deleted as you: skipped, not offered.
+#[test]
+fn foreign_owned_artifact_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    mkfile(&h.join("p1/Cargo.toml"), 10);
+    mkfile(&h.join("p1/target/debug/bin"), 1000);
+
+    let cfg = Config::default();
+    let protector = Protector::new(h, &cfg.protect);
+    let tools = common::FakeRunner::new();
+    let ctx = ScanCtx {
+        home: h,
+        now: now(),
+        config: &cfg,
+        protector: &protector,
+        tools: &tools,
+        euid: common::my_uid() + 1,
+        usage: None,
+        hold: None,
+    };
+    let out = Artifacts.scan(&ctx, &mut InodeSet::default()).unwrap();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped
+            .iter()
+            .any(|s| s.title.ends_with("p1/target") && s.reason.contains("owned by uid")),
+        "{:?}",
+        out.skipped
+    );
+    let admin: Vec<_> = out
+        .needs_admin
+        .iter()
+        .map(|n| (n.category.as_str(), n.path.clone(), n.uid))
+        .collect();
+    assert_eq!(
+        admin,
+        vec![("artifacts", h.join("p1/target"), common::my_uid())]
+    );
+}
+
+/// Unreadable but your own: no admin rights needed, so not listed for them.
+#[test]
+fn unreadable_own_artifact_not_listed_for_admin() {
+    use std::os::unix::fs::PermissionsExt;
+    if rustix::process::geteuid().is_root() {
+        return; // root reads mode 000 dirs anyway
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    mkfile(&h.join("p1/Cargo.toml"), 10);
+    mkfile(&h.join("p1/target/debug/bin"), 1000);
+    let locked = h.join("p1/target/debug");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = scan(h);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped.iter().any(|s| s.reason == "partly unreadable"),
+        "{:?}",
+        out.skipped
+    );
+    assert!(out.needs_admin.is_empty(), "{:?}", out.needs_admin);
+}
+
 #[test]
 fn build_without_marker_ignored() {
     let tmp = tempfile::tempdir().unwrap();

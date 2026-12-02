@@ -27,6 +27,7 @@ pub struct ScanOutput {
     pub entries: Vec<Entry>,
     pub skipped: Vec<Skip>,
     pub report_only: Vec<Entry>,
+    pub needs_admin: Vec<crate::plan::NeedsAdmin>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

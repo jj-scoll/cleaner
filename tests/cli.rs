@@ -241,6 +241,32 @@ fn cli_review_without_a_terminal_points_at_show_and_apply() {
         .stderr(contains("cleaner apply"));
 }
 
+/// Paths only root can delete come with the command that would do it.
+#[test]
+fn cli_show_prints_sudo_command_for_needs_admin() {
+    let env = Env::new();
+    env.plan();
+    let id = env.plan_ids().pop().unwrap();
+    let file = env.plans_dir().join(format!("{id}.json"));
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["needs_admin"] = serde_json::json!([
+        {"category": "artifacts", "path": "/w/a b/.terragrunt-cache", "uid": 0},
+        {"category": "caches", "path": "/w/c", "uid": 232071},
+    ]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    env.cmd(&["show"])
+        .assert()
+        .success()
+        .stdout(contains("Needs admin rights (2)"))
+        .stdout(contains(
+            "artifacts  /w/a b/.terragrunt-cache: owned by root",
+        ))
+        .stdout(contains("caches  /w/c: owned by uid 232071"))
+        .stdout(contains(
+            "sudo rm -rf --one-file-system -- '/w/a b/.terragrunt-cache' /w/c",
+        ));
+}
+
 #[test]
 fn cli_plan_then_show() {
     let env = Env::new();

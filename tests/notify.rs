@@ -82,6 +82,7 @@ fn plan_with(bytes: u64) -> Plan {
         }],
         skipped: Vec::new(),
         report_only: Vec::new(),
+        needs_admin: Vec::new(),
     }
 }
 

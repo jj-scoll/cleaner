@@ -69,6 +69,16 @@ impl TestApp {
         self.app.open_usage(path);
     }
 
+    /// `App::clean_all`: the Clean all confirmation for the latest plan.
+    pub fn clean_all(&self) {
+        self.app.clean_all();
+    }
+
+    /// The dialog the window shows, if any.
+    pub fn dialog(&self) -> Option<adw::Dialog> {
+        self.app.window.visible_dialog()
+    }
+
     /// The window's icon name.
     pub fn icon_name(&self) -> Option<String> {
         self.app.window.icon_name().map(Into::into)

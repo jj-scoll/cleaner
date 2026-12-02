@@ -24,7 +24,7 @@ use crate::paths::Paths;
 use crate::plan::{Plan, Requested, resolve_requested};
 use crate::settings::ConfigDoc;
 use crate::view::dashboard::{scan_detail, scan_done};
-use crate::view::review::{ReviewModel, Sort};
+use crate::view::review::{Filter, ReviewModel, Sort};
 use crate::view::usage as view_usage;
 use dashboard::DashboardPage;
 use review::{ReviewPage, confirm_dialog};
@@ -37,6 +37,7 @@ const CSS: &str = "
 levelbar.success block.filled { background-color: @success_bg_color; }
 levelbar.warning block.filled { background-color: @warning_bg_color; }
 levelbar.error block.filled { background-color: @error_bg_color; }
+button.chip { padding: 2px 10px; min-height: 26px; border-radius: 999px; font-size: smaller; }
 label.tag { padding: 1px 8px; border-radius: 999px; font-size: smaller; font-weight: bold;
             background-color: alpha(currentColor, 0.12); }
 ";
@@ -325,6 +326,7 @@ impl App {
         }
         let mut model = ReviewModel::new(plan.clone());
         model.set_sort(Sort::load(&self.paths.state_dir));
+        model.set_home(self.paths.home.clone());
         let hold = self.hold_preview(&plan);
         let held = hold.is_some();
         model.set_hold(hold);
@@ -336,12 +338,74 @@ impl App {
             }
         });
         let app = Rc::downgrade(self);
+        let plan_id = plan.id.clone();
+        page.connect_admin(move |items| {
+            if let Some(app) = app.upgrade() {
+                app.admin_delete(plan_id.clone(), items);
+            }
+        });
+        let app = Rc::downgrade(self);
         page.connect_clean(move |ids| {
             if let Some(app) = app.upgrade() {
                 app.apply(plan.clone(), ids, held);
             }
         });
         self.nav.push(&page.page());
+    }
+
+    /// Deletes `items` with one pkexec `rm` on a worker thread; polkit's
+    /// agent asks for the password. Then back to the dashboard with a summary.
+    fn admin_delete(self: &Rc<Self>, plan_id: String, items: Vec<crate::plan::NeedsAdmin>) {
+        let Some(config) = self.config() else { return };
+        self.toast("Waiting for your password…");
+        let paths = self.paths.clone();
+        let app = Rc::downgrade(self);
+        let cleaning = self.cleaning.clone();
+        cleaning.set(true);
+        worker::run(
+            move |_| crate::engine::admin_delete(&paths, &config, &plan_id, &items),
+            |_| {},
+            move |result| {
+                cleaning.set(false);
+                let Some(app) = app.upgrade() else { return };
+                app.refresh();
+                match result {
+                    Ok(report) => {
+                        app.nav.pop_to_tag("dashboard");
+                        app.show_admin_result(&report);
+                    }
+                    Err(e) => app.alert("Delete with admin rights failed", &error_text(&e)),
+                }
+            },
+        );
+    }
+
+    /// Counts, then each path not deleted with its reason.
+    fn show_admin_result(&self, report: &crate::admin::AdminReport) {
+        let count = |f: fn(&Outcome) -> bool| report.results.iter().filter(|(_, o)| f(o)).count();
+        let deleted = count(|o| matches!(o, Outcome::Deleted { .. }));
+        let skipped = count(|o| matches!(o, Outcome::Skipped { .. }));
+        let failed = count(|o| matches!(o, Outcome::Failed { .. }));
+        let mut body = format!("{deleted} deleted, {skipped} skipped, {failed} failed");
+        let problems: Vec<String> = report
+            .results
+            .iter()
+            .filter_map(|(n, o)| match o {
+                Outcome::Skipped { reason } => {
+                    Some(format!("skipped  {}: {reason}", n.path.display()))
+                }
+                Outcome::Failed { error } => Some(format!("failed  {}: {error}", n.path.display())),
+                Outcome::Deleted { .. } | Outcome::Held { .. } => None,
+            })
+            .collect();
+        if !problems.is_empty() {
+            body.push_str("\n\n");
+            body.push_str(&problems.join("\n"));
+        }
+        if deleted > 0 {
+            body.push_str("\n\nScan again to refresh the plan.");
+        }
+        self.alert("Delete with admin rights finished", &body);
     }
 
     /// What holding will do with each of `plan`'s entries (`None`: holding
@@ -357,14 +421,15 @@ impl App {
             return;
         };
         let mut model = ReviewModel::new(plan.clone());
-        let ids = model.selected_ids(None);
+        model.set_home(self.paths.home.clone());
+        let ids = model.selected_ids(&Filter::default());
         if ids.is_empty() {
             return;
         }
         let hold = self.hold_preview(&plan);
         let held = hold.is_some();
         model.set_hold(hold);
-        let dialog = confirm_dialog(&model.confirm(None));
+        let dialog = confirm_dialog(&model.confirm(&Filter::default()));
         let app = Rc::downgrade(self);
         dialog.connect_response(Some("delete"), move |_, _| {
             if let Some(app) = app.upgrade() {

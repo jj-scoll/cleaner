@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 const TAG_REASON: &str = "CACHEDIR.TAG cache · untouched 40 days";
 
 fn scan_with(home: &Path, cfg: Config) -> ScanOutput {
+    scan_as(home, cfg, common::my_uid())
+}
+
+fn scan_as(home: &Path, cfg: Config, euid: u32) -> ScanOutput {
     let protector = Protector::new(home, &cfg.protect);
     let tools = common::FakeRunner::new();
     let ctx = ScanCtx {
@@ -21,7 +25,7 @@ fn scan_with(home: &Path, cfg: Config) -> ScanOutput {
         config: &cfg,
         protector: &protector,
         tools: &tools,
-        euid: common::my_uid(),
+        euid,
         usage: None,
         hold: None,
     };
@@ -80,6 +84,25 @@ fn tagged_dir_listed_unticked() {
     assert_eq!(e[0].reason, TAG_REASON);
     assert_eq!(targets(e[0]), vec![h.join("proj/out")]);
     assert!(e[0].bytes > 0);
+}
+
+/// A tagged cache holding another user's files can't be deleted as you.
+#[test]
+fn foreign_owned_tagged_dir_skipped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    tagged(&h.join("proj/out"));
+    let out = scan_as(h, Config::default(), common::my_uid() + 1);
+    assert!(tagged_entries(&out).is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped
+            .iter()
+            .any(|s| s.title == "~/proj/out" && s.reason.contains("owned by uid")),
+        "{:?}",
+        out.skipped
+    );
+    assert_eq!(out.needs_admin.len(), 1, "{:?}", out.needs_admin);
+    assert_eq!(out.needs_admin[0].path, h.join("proj/out"));
 }
 
 #[test]

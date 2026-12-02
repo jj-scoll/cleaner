@@ -721,6 +721,13 @@ fn terragrunt_inf_root_owned_is_skip() {
         skips[0].reason,
         cleaner::category::store::foreign_reason(common::my_uid())
     );
+    // Each foreign unit is listed for an admin-rights delete.
+    assert!(!out.needs_admin.is_empty());
+    for n in &out.needs_admin {
+        assert_eq!(n.category, "caches");
+        assert!(n.path.starts_with(&root), "{n:?}");
+        assert_eq!(n.uid, common::my_uid());
+    }
 }
 
 const GO_REASON: &str = "removes the whole Go module cache, including modules in use";

@@ -381,6 +381,26 @@ fn cmd_show(id: Option<String>, json: bool, sort: Sort) -> anyhow::Result<i32> {
             println!("  {}  {}: {}", s.category, s.title, s.reason);
         }
     }
+    if !plan.needs_admin.is_empty() {
+        println!(
+            "\nNeeds admin rights ({}): another user owns files in these",
+            plan.needs_admin.len()
+        );
+        for n in &plan.needs_admin {
+            println!(
+                "  {}  {}: owned by {}",
+                n.category,
+                n.path.display(),
+                cleaner::admin::owner(n.uid)
+            );
+        }
+        let paths: Vec<&std::path::Path> =
+            plan.needs_admin.iter().map(|n| n.path.as_path()).collect();
+        println!(
+            "To delete them (or use the window's \"Delete with admin rights\"):\n  {}",
+            cleaner::admin::sudo_command(&paths)
+        );
+    }
     if !plan.report_only.is_empty() {
         println!("\nReport only");
         let mut report_only: Vec<&Entry> = plan.report_only.iter().collect();
