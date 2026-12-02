@@ -4,7 +4,7 @@ Notable changes to cleaner. The release workflow publishes the section whose
 heading matches the tag (`## v0.2.0 …`) as that release's notes, so add an
 entry here before tagging.
 
-## Unreleased
+## v0.3.3 - 2026-12-01
 
 ### Changed
 - The scan reads folders on several threads at once (disk index, artifacts,
