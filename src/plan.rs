@@ -72,6 +72,13 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// A large-and-old row: nothing can rebuild it, so only its own tick
+    /// selects it (never Select all, Select older than, or a whole
+    /// category), and it is left out of "found" totals, which it overlaps.
+    pub fn hand_picked_only(&self) -> bool {
+        self.category == crate::category::large_old::ID
+    }
+
     /// Whether `bytes` is a plan-time estimate rather than an exact size:
     /// store rules, tool operations, and Nix closure sizes (DECISION D5).
     pub fn is_estimate(&self) -> bool {

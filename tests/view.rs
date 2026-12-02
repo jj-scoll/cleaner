@@ -93,6 +93,25 @@ fn scan_done_text() {
         )),
         "Scan done: 1.0 GiB in 1 item, none pre-selected"
     );
+    // Large-and-old rows are left out: offered only by hand, and they
+    // overlap other entries.
+    assert_eq!(
+        scan_done(&plan(
+            vec![
+                entry("caches:0", "caches", GIB, true),
+                entry("idle_folders:0", "idle_folders", 50 * GIB, false),
+            ],
+            vec![]
+        )),
+        "Scan done: 1.0 GiB in 1 item, 1.0 GiB pre-selected"
+    );
+    assert_eq!(
+        scan_done(&plan(
+            vec![entry("idle_folders:0", "idle_folders", 50 * GIB, false)],
+            vec![]
+        )),
+        "Scan done: nothing to clean up"
+    );
 }
 
 fn ready_plan() -> Plan {

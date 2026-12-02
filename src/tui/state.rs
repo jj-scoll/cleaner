@@ -351,6 +351,14 @@ impl App {
             return;
         }
         let on = !items.iter().all(|&(_, selected)| selected);
+        // Large-and-old rows: `a` may clear them, never tick them.
+        if on && category == crate::category::large_old::ID {
+            self.message = Some(format!(
+                "{} can't be rebuilt: tick them one at a time with space.",
+                category_label(category)
+            ));
+            return;
+        }
         for (id, _) in items {
             self.model.set(id, on);
         }
@@ -536,6 +544,41 @@ pub(crate) mod tests {
             a.selected_ids(),
             ["trash:0", "trash:1", "caches:0"],
             "space on a header is a"
+        );
+    }
+
+    /// Large-and-old rows are ticked one by one: `a` never ticks them, but
+    /// clears them once every one is ticked.
+    #[test]
+    fn a_never_ticks_large_old_rows() {
+        let mut plan = sample_plan();
+        plan.report_only.clear();
+        plan.entries
+            .push(entry("idle_folders:0", "idle_folders", "vm", 9999, false));
+        plan.entries
+            .push(entry("idle_folders:1", "idle_folders", "iso", 8888, false));
+        let mut a = App::new(ReviewModel::new(plan));
+        goto(&mut a, "h:idle_folders");
+        press(&mut a, "a");
+        assert_eq!(a.selected_ids(), ["trash:0", "caches:0"]);
+        assert!(
+            a.message().is_some_and(|m| m.contains("one at a time")),
+            "{:?}",
+            a.message()
+        );
+        goto(&mut a, "i:idle_folders:0");
+        press(&mut a, " ");
+        goto(&mut a, "i:idle_folders:1");
+        press(&mut a, " ");
+        assert_eq!(
+            a.selected_ids(),
+            ["trash:0", "caches:0", "idle_folders:0", "idle_folders:1"]
+        );
+        press(&mut a, "a");
+        assert_eq!(
+            a.selected_ids(),
+            ["trash:0", "caches:0"],
+            "all on, so a clears"
         );
     }
 

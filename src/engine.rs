@@ -156,7 +156,12 @@ pub fn build_plan_with(
             n += 1;
             e
         };
-        found += out.entries.iter().map(|e| e.bytes).sum::<u64>();
+        found += out
+            .entries
+            .iter()
+            .filter(|e| !e.hand_picked_only())
+            .map(|e| e.bytes)
+            .sum::<u64>();
         plan.entries
             .extend(out.entries.into_iter().map(&mut number));
         plan.report_only

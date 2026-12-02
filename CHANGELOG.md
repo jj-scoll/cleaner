@@ -7,6 +7,16 @@ published as its release notes.
 
 ## Unreleased
 
+### Changed
+
+- "Large and old" rows can now be deleted: tick each one by hand in the
+  window or `cleaner review`. They are never pre-selected, and Select all,
+  Select older than and the terminal review's `a` pass them by. The
+  confirmation names each one. A folder that is itself a git repository
+  stays report only, and an item with a repository anywhere inside is
+  skipped at apply time. The scan toast, "found so far" and the "All" chip
+  no longer count them, as they overlap other entries.
+
 ## v0.4.3 - 2026-12-02
 
 ### Fixed

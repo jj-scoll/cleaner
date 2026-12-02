@@ -53,11 +53,13 @@ Existing tools each cover one slice: kondo does build artifacts, nh does Nix, au
 | **Nix** | Old profile generations (kept by **count**, never age), dangling `result` links, idle devbox roots, a store GC, and system generations via one `pkexec` prompt | Old generations, dangling links |
 | **Folder rules** | Age/size/glob rules over any folder, e.g. `~/Downloads` files older than 90 days | Per rule |
 | **Trash** | XDG Trash entries deleted more than 30 days ago, plus orphaned `.trashinfo` files | Yes |
-| **Large and old** | Anything ≥ 1 GiB untouched for 90 days, with a git badge (`unpushed commits`, `no remote`, …) | **Report only. It can never be deleted from here.** |
+| **Large and old** | Anything ≥ 1 GiB untouched for 90 days, with a git badge (`unpushed commits`, `no remote`, …) | **Never. Tick each one by hand.** Select all and Select older than pass them by; git repositories are report only |
 
 Docker and Nix deletions are permanent and are marked as such in the review screen.
 
 **AI models** are never pre-selected: file dates show when a model was downloaded, not when it was last used. Ollama blobs shared with another model are always kept. `HF_HUB_CACHE`, `HF_HOME` and `OLLAMA_MODELS` are honoured when set. The systemd timer doesn't see variables set only in your shell, so to have timer runs use them, set them in `~/.config/environment.d/*.conf` (read by the user systemd instance).
+
+**Large and old** rows are things nothing can rebuild: photos, VM images, backups, old projects. They are never pre-selected, and Select all, Select older than and the terminal review's `a` never tick them, so each one is chosen on purpose. The confirmation names every one you ticked. A folder that is itself a git repository stays report only, and at apply time an item with a repository anywhere inside is skipped ("contains a git repository"). They are left out of the "found" totals, which they would otherwise count twice.
 
 **Toolchains** go through their own tool where there is one: `rustup toolchain uninstall`, `flatpak uninstall --user` and `conda clean --packages --tarballs` (only the tarballs when conda itself is gone). What a tool still uses is checked again at apply time, and each tool is skipped if it isn't installed.
 
@@ -73,7 +75,7 @@ These hold on **every** deletion path, and each has tests:
 - **Counts hardlinks once,** so sizes are honest. "Freed" is measured from `statvfs` before and after, not estimated.
 - **Never runs as root.** It refuses to start with euid 0, and never offers a file it couldn't delete as you. Folders that hold another user's files (say, a `.terragrunt-cache` left by `sudo terragrunt`, or a container's build output) are skipped with the owner named. `cleaner show` prints the `sudo rm` command for them, and the window's **Delete with admin rights…** button runs that same `rm -rf --one-file-system` through one `pkexec` prompt, after checking each path again (still there, not a symlink, not protected, not tracked in git).
 - **Stays out of protected paths.** These include `.git`, any `vendored/` dir, AI-tool state (`~/.claude`, `~/.cursor`, …) and anything you add to `protect`.
-- **Read-only views stay read-only.** The disk map, the large-and-old report and the low-space check have no path to deletion.
+- **Read-only views stay read-only.** The disk map and the low-space check have no path to deletion.
 - **Gentle on the machine.** Scans run at `Nice=10` with idle IO priority, off the GUI thread.
 
 Deletes are immediate and permanent unless you turn on the holding area (`[hold] enabled = true`, or Settings → Holding area). **The review step is the safety net**, so read the plan.

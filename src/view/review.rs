@@ -685,7 +685,10 @@ impl ReviewModel {
         };
         let mut chips = vec![Chip {
             category: None,
-            label: label("All".into(), p.entries.iter().collect()),
+            label: label(
+                "All".into(),
+                p.entries.iter().filter(|e| !e.hand_picked_only()).collect(),
+            ),
         }];
         for c in category_order(p) {
             let offered: Vec<&Entry> = p.entries.iter().filter(|e| e.category == c).collect();
@@ -713,7 +716,11 @@ impl ReviewModel {
     /// Selects or deselects every entry on screen for `f`: those in the
     /// folded tail only while it is open.
     pub fn set_shown(&mut self, f: &Filter, tail_open: bool, on: bool) {
-        let ids: Vec<String> = self.shown(f, tail_open).map(|e| e.id.clone()).collect();
+        let ids: Vec<String> = self
+            .shown(f, tail_open)
+            .filter(|e| !(on && e.hand_picked_only()))
+            .map(|e| e.id.clone())
+            .collect();
         for id in ids {
             self.set(&id, on);
         }
@@ -723,10 +730,11 @@ impl ReviewModel {
     /// least `days` whole days before `now`, and deselects the others it
     /// matches (those with no age too). Folded small entries count, as they
     /// do for Clean, so Clean then removes only old entries. Entries `f`
-    /// hides keep their state.
+    /// hides keep their state, and so do [`Entry::hand_picked_only`] ones.
     pub fn select_older(&mut self, f: &Filter, days: i64, now: i64) {
         let picks: Vec<(String, bool)> = self
             .shown(f, true)
+            .filter(|e| !e.hand_picked_only())
             .map(|e| {
                 let old = last_touched(e).is_some_and(|t| (now - t).max(0) / 86_400 >= days);
                 (e.id.clone(), old)
@@ -737,10 +745,11 @@ impl ReviewModel {
         }
     }
 
-    /// Every entry on screen for `f` is selected (false when none is shown).
+    /// Every entry on screen for `f` that Select all would tick is selected
+    /// (false when there is none); [`Entry::hand_picked_only`] ones don't count.
     pub fn all_shown_selected(&self, f: &Filter, tail_open: bool) -> bool {
         let mut any = false;
-        for e in self.shown(f, tail_open) {
+        for e in self.shown(f, tail_open).filter(|e| !e.hand_picked_only()) {
             if !self.selected.contains(&e.id) {
                 return false;
             }
@@ -765,13 +774,14 @@ impl ReviewModel {
         }
     }
 
-    /// Selects or deselects every plan entry of `category`.
+    /// Selects or deselects every plan entry of `category` (selecting skips
+    /// [`Entry::hand_picked_only`] ones).
     pub fn set_category(&mut self, category: &str, on: bool) {
         let ids: Vec<String> = self
             .plan
             .entries
             .iter()
-            .filter(|e| e.category == category)
+            .filter(|e| e.category == category && !(on && e.hand_picked_only()))
             .map(|e| e.id.clone())
             .collect();
         for id in ids {
@@ -957,6 +967,18 @@ impl ReviewModel {
         }
         if root {
             body.push_str(" You'll be asked for your password for the system generations.");
+        }
+        let unrebuildable: Vec<&str> = self
+            .chosen(filter)
+            .filter(|e| e.hand_picked_only())
+            .map(|e| e.title.as_str())
+            .collect();
+        if !unrebuildable.is_empty() {
+            body.push_str(&format!(
+                " Includes {} cleaner can't rebuild: {}.",
+                plural(unrebuildable.len(), "large and old item"),
+                unrebuildable.join(", ")
+            ));
         }
     }
 }

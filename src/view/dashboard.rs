@@ -100,17 +100,19 @@ pub fn scan_detail(p: &crate::engine::Progress, dirs: u64) -> String {
 
 /// The toast when a scan finishes: "Scan done: 14.2 GiB in 37 items,
 /// 9.8 GiB pre-selected", or "Scan done: nothing to clean up".
+/// Large-and-old rows are left out: offered only by hand, and they overlap
+/// other entries.
 pub fn scan_done(plan: &Plan) -> String {
-    if plan.entries.is_empty() {
-        return "Scan done: nothing to clean up".into();
-    }
-    let total: u64 = plan.entries.iter().map(|e| e.bytes).sum();
-    let selected: u64 = plan
+    let offered: Vec<_> = plan
         .entries
         .iter()
-        .filter(|e| e.selected)
-        .map(|e| e.bytes)
-        .sum();
+        .filter(|e| !e.hand_picked_only())
+        .collect();
+    if offered.is_empty() {
+        return "Scan done: nothing to clean up".into();
+    }
+    let total: u64 = offered.iter().map(|e| e.bytes).sum();
+    let selected: u64 = offered.iter().filter(|e| e.selected).map(|e| e.bytes).sum();
     let selected = if selected == 0 {
         "none pre-selected".to_string()
     } else {
@@ -119,7 +121,7 @@ pub fn scan_done(plan: &Plan) -> String {
     format!(
         "Scan done: {} in {}, {selected}",
         human_bytes(total),
-        plural(plan.entries.len(), "item")
+        plural(offered.len(), "item")
     )
 }
 
