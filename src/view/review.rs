@@ -127,8 +127,10 @@ pub struct Confirm {
     pub heading: String,
     pub body: String,
     /// The window's list under `body`: the five biggest chosen entries as
-    /// "size  name", biggest first, then "and N more" when there are others.
-    pub biggest: Vec<String>,
+    /// (size, name), biggest first.
+    pub biggest: Vec<(String, String)>,
+    /// How many chosen entries `biggest` leaves out.
+    pub more: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -702,32 +704,30 @@ impl ReviewModel {
             human_bytes(self.selected_bytes(filter))
         );
         self.push_notes(&mut body, filter);
-        Confirm {
-            heading: format!("Delete {}?", plural(n, "item")),
-            body,
-            biggest: self.biggest(filter),
-        }
+        self.confirmation(filter, format!("Delete {}?", plural(n, "item")), body)
     }
 
-    /// `Confirm::biggest` for the current selection.
-    fn biggest(&self, filter: &Filter) -> Vec<String> {
+    /// `heading` and `body` with the five biggest chosen entries.
+    fn confirmation(&self, filter: &Filter, heading: String, body: String) -> Confirm {
         const SHOWN: usize = 5;
         let mut chosen: Vec<&Entry> = self.chosen(filter).collect();
         // Stable: equal sizes keep plan order.
         chosen.sort_by_key(|e| std::cmp::Reverse(e.bytes));
-        let mut out: Vec<String> = chosen
+        let biggest = chosen
             .iter()
             .take(SHOWN)
             .map(|e| {
                 let r = self.row(e, true);
                 let tilde = if r.estimate { "~" } else { "" };
-                format!("{tilde}{}  {}", human_bytes(r.bytes), r.heading)
+                (format!("{tilde}{}", human_bytes(r.bytes)), r.heading)
             })
             .collect();
-        if chosen.len() > SHOWN {
-            out.push(format!("and {} more", chosen.len() - SHOWN));
+        Confirm {
+            heading,
+            body,
+            biggest,
+            more: chosen.len().saturating_sub(SHOWN),
         }
-        out
     }
 
     /// The confirmation while holding is on: which entries are held, which
@@ -782,11 +782,7 @@ impl ReviewModel {
         }
         let mut body = parts.join(" ");
         self.push_notes(&mut body, filter);
-        Confirm {
-            heading: format!("Clean {}?", plural(n, "item")),
-            body,
-            biggest: self.biggest(filter),
-        }
+        self.confirmation(filter, format!("Clean {}?", plural(n, "item")), body)
     }
 
     /// Appends the estimate and password notes for the current selection.

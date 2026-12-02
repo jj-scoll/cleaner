@@ -121,12 +121,35 @@ pub struct ReviewPage {
 /// then `Cancel` and a destructive button named by the heading's verb,
 /// `Delete` or (holding) `Clean` (response id "delete").
 pub fn confirm_dialog(c: &Confirm) -> adw::AlertDialog {
-    let body = if c.biggest.is_empty() {
-        c.body.clone()
-    } else {
-        format!("{}\n\n{}", c.body, c.biggest.join("\n"))
-    };
-    let d = adw::AlertDialog::new(Some(&c.heading), Some(&body));
+    let d = adw::AlertDialog::new(Some(&c.heading), Some(&c.body));
+    if !c.biggest.is_empty() {
+        // Sizes right-aligned in one column, names in the next, so they line up.
+        let grid = gtk::Grid::builder()
+            .column_spacing(12)
+            .row_spacing(2)
+            .halign(gtk::Align::Center)
+            .build();
+        let label = |text: &str, xalign: f32| {
+            gtk::Label::builder()
+                .label(text)
+                .xalign(xalign)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .max_width_chars(40)
+                .build()
+        };
+        for (row, (size, name)) in (0..).zip(&c.biggest) {
+            let s = label(size, 1.0);
+            s.add_css_class("numeric");
+            grid.attach(&s, 0, row, 1, 1);
+            grid.attach(&label(name, 0.0), 1, row, 1, 1);
+        }
+        if c.more > 0 {
+            let more = label(&format!("and {} more", c.more), 0.0);
+            more.add_css_class("dim-label");
+            grid.attach(&more, 1, c.biggest.len() as i32, 1, 1);
+        }
+        d.set_extra_child(Some(&grid));
+    }
     d.add_response("cancel", "Cancel");
     let verb = c.heading.split(' ').next().filter(|v| *v == "Clean");
     d.add_response("delete", verb.unwrap_or("Delete"));

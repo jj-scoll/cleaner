@@ -153,9 +153,10 @@ fn confirm_copy() {
             heading: "Delete 2 items?".into(),
             body: "2.0 KiB will be deleted now. This cannot be undone.".into(),
             biggest: vec![
-                "1.0 KiB  title trash:0".into(),
-                "1.0 KiB  title trash:1".into()
+                ("1.0 KiB".into(), "title trash:0".into()),
+                ("1.0 KiB".into(), "title trash:1".into()),
             ],
+            more: 0,
         }
     );
 
@@ -206,24 +207,26 @@ fn confirm_lists_biggest_five() {
     ));
     let mut m = ReviewModel::new(plan(entries, vec![], vec![]));
     m.set_home("/home/x".into());
+    let c = m.confirm(&Filter::default());
+    let pair = |s: &str, n: &str| (s.to_string(), n.to_string());
     assert_eq!(
-        m.confirm(&Filter::default()).biggest,
+        c.biggest,
         [
-            "~50.0 KiB  title caches:0",
-            "20.0 KiB  proj",
-            "7.0 KiB  t7",
-            "6.0 KiB  t6",
-            "5.0 KiB  t5",
-            "and 4 more",
+            pair("~50.0 KiB", "title caches:0"),
+            pair("20.0 KiB", "proj"),
+            pair("7.0 KiB", "t7"),
+            pair("6.0 KiB", "t6"),
+            pair("5.0 KiB", "t5"),
         ],
         "unticked rows are left out; estimates get a ~"
     );
+    assert_eq!(c.more, 4);
     // Holding on: the same list, under the held and deleted lines.
     let fates = BTreeMap::from([("trash:7".to_string(), Fate::Held)]);
     m.set_hold(Some(Preview { days: 7, fates }));
     let c = m.confirm(&Filter::category("trash"));
-    assert_eq!(c.biggest[0], "7.0 KiB  t7");
-    assert_eq!(c.biggest.len(), 6);
+    assert_eq!(c.biggest[0], pair("7.0 KiB", "t7"));
+    assert_eq!((c.biggest.len(), c.more), (5, 2));
 }
 
 #[test]

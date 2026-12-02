@@ -631,8 +631,23 @@ fn review_confirm_lists_biggest() {
     let d = confirm_dialog(&m.borrow().confirm(&Filter::default()));
     assert_eq!(
         d.body(),
-        "50.0 MiB will be deleted now. This cannot be undone.\n\n30.0 MiB  big\n20.0 MiB  small"
+        "50.0 MiB will be deleted now. This cannot be undone."
     );
+    // Sizes and names in their own columns, so they line up.
+    let grid = d
+        .extra_child()
+        .and_downcast::<gtk::Grid>()
+        .expect("a grid of the biggest items");
+    let cell = |col, row| {
+        grid.child_at(col, row)
+            .and_downcast::<gtk::Label>()
+            .map(|l| l.label().to_string())
+    };
+    assert_eq!(cell(0, 0).as_deref(), Some("30.0 MiB"));
+    assert_eq!(cell(1, 0).as_deref(), Some("big"));
+    assert_eq!(cell(0, 1).as_deref(), Some("20.0 MiB"));
+    assert_eq!(cell(1, 1).as_deref(), Some("small"));
+    assert_eq!(cell(1, 2), None, "no 'and N more' line for two items");
 }
 
 fn review_all_small_plan() {
