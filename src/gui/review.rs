@@ -512,7 +512,11 @@ fn bind(i: &Rc<Inner>, item: &gtk::ListItem) {
     });
     *s.bound.borrow_mut() = Some((row.clone(), handler));
     maybe_load(i, &row);
-    i.paint(&s, i.tail_label().as_deref());
+    // Only the tail line needs the (whole-list) tail label.
+    let tail = matches!(node_of(&row), Some(Node::Tail(_)))
+        .then(|| i.tail_label())
+        .flatten();
+    i.paint(&s, tail.as_deref());
 }
 
 fn unbind(i: &Inner, item: &gtk::ListItem) {
