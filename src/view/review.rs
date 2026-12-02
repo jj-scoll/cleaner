@@ -48,6 +48,14 @@ pub struct Group {
 /// ranked list.
 pub const SMALL_BYTES: u64 = 10 * 1024 * 1024;
 
+/// The ages "Select older than" offers: label and whole days.
+pub const OLDER_THAN: [(&str, i64); 4] = [
+    ("30 days", 30),
+    ("90 days", 90),
+    ("6 months", 182),
+    ("1 year", 365),
+];
+
 /// The review page's one list, every category together, for one `Filter`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ranked {
@@ -523,6 +531,22 @@ impl ReviewModel {
         let ids: Vec<String> = self.shown(f, tail_open).map(|e| e.id.clone()).collect();
         for id in ids {
             self.set(&id, on);
+        }
+    }
+
+    /// Selects exactly the entries on screen for `f` last touched at least
+    /// `days` whole days before `now`, deselecting the others on screen
+    /// (those with no age too). Entries off screen keep their state.
+    pub fn select_older(&mut self, f: &Filter, tail_open: bool, days: i64, now: i64) {
+        let picks: Vec<(String, bool)> = self
+            .shown(f, tail_open)
+            .map(|e| {
+                let old = last_touched(e).is_some_and(|t| (now - t).max(0) / 86_400 >= days);
+                (e.id.clone(), old)
+            })
+            .collect();
+        for (id, old) in picks {
+            self.set(&id, old);
         }
     }
 

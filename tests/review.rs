@@ -4,7 +4,7 @@ use cleaner::object::Operation;
 use cleaner::object::{Object, WorktreeRef};
 use cleaner::plan::{Entry, EntryKind, Fingerprint, Plan, Skip, Target};
 use cleaner::view::review::{
-    Confirm, Filter, ReviewModel, Sort, entry_line, row_subtitle, short_age,
+    Confirm, Filter, OLDER_THAN, ReviewModel, Sort, entry_line, row_subtitle, short_age,
 };
 use std::collections::BTreeMap;
 
@@ -814,4 +814,68 @@ fn select_shown_skips_closed_tail() {
         ids(&["trash:0", "trash:1", "caches:0"])
     );
     assert!(!m.all_shown_selected(&search("nothing matches"), true));
+}
+
+const DAY: i64 = 86_400;
+const NOW: i64 = 1_800_000_000;
+
+/// An entry last touched `days` ago (`None`: no age).
+fn touched_ago(id: &str, category: &str, bytes: u64, days: Option<i64>, selected: bool) -> Entry {
+    Entry {
+        last_active: days.map(|d| NOW - d * DAY),
+        ..entry(id, category, bytes, selected)
+    }
+}
+
+#[test]
+fn select_older_ticks_exactly_old_shown_rows() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            touched_ago("trash:old", "trash", 20 * MIB, Some(100), false),
+            touched_ago("trash:edge", "trash", 20 * MIB, Some(90), false),
+            touched_ago("trash:young", "trash", 20 * MIB, Some(10), true),
+            touched_ago("trash:future", "trash", 20 * MIB, Some(-1), true),
+            touched_ago("trash:noage", "trash", 20 * MIB, None, true),
+            touched_ago("docker:hidden", "docker", 20 * MIB, Some(200), false),
+            touched_ago("trash:small", "trash", 1024, Some(5), true),
+        ],
+        vec![],
+        vec![],
+    ));
+    m.select_older(&Filter::category("trash"), false, 90, NOW);
+    let on = |id: &str| m.is_selected(id);
+    assert!(on("trash:old") && on("trash:edge"), "old rows ticked");
+    assert!(
+        !on("trash:young") && !on("trash:future"),
+        "young rows unticked"
+    );
+    assert!(!on("trash:noage"), "no age, no tick");
+    assert!(!on("docker:hidden"), "other category untouched");
+    assert!(on("trash:small"), "closed tail untouched");
+}
+
+#[test]
+fn select_older_respects_search() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            touched_ago("trash:a", "trash", 20 * MIB, Some(100), false),
+            touched_ago("trash:b", "trash", 20 * MIB, Some(100), false),
+        ],
+        vec![],
+        vec![],
+    ));
+    let f = Filter {
+        search: "TRASH:A".into(),
+        ..Filter::default()
+    };
+    m.select_older(&f, false, 90, NOW);
+    assert!(m.is_selected("trash:a"));
+    assert!(!m.is_selected("trash:b"), "hidden by search: untouched");
+}
+
+#[test]
+fn older_than_presets() {
+    let days: Vec<i64> = OLDER_THAN.iter().map(|(_, d)| *d).collect();
+    assert_eq!(days, [30, 90, 182, 365]);
+    assert_eq!(OLDER_THAN[2].0, "6 months");
 }
