@@ -268,21 +268,45 @@ pub fn linked_gitdir(wt: &Path) -> Option<PathBuf> {
         .then_some(dir)
 }
 
-/// The main repo a linked worktree's `.git` file points into
-/// (`<repo>/.git/worktrees/<name>` → `<repo>`), if that repo's git dir is
-/// missing entirely, e.g. deleted or on an unmounted filesystem.
-pub fn missing_main_repo(wt: &Path) -> Option<PathBuf> {
+/// The repo's git dir and the repo a linked worktree's `.git` file points
+/// into (`<repo>/.git/worktrees/<name>` → `<repo>`), whether or not they exist.
+fn named_repo(wt: &Path) -> Option<(PathBuf, PathBuf)> {
     let dir = gitdir_named(wt)?;
     let wts = dir
         .parent()
         .filter(|p| p.file_name() == Some(OsStr::new("worktrees")))?;
     let common = wts.parent()?;
-    if common.symlink_metadata().is_ok() {
-        return None;
-    }
     let repo = match common.file_name() {
         Some(n) if n == ".git" => common.parent()?,
         _ => common, // a bare repo
     };
-    Some(repo.to_path_buf())
+    Some((common.to_path_buf(), repo.to_path_buf()))
+}
+
+/// The main repo a linked worktree's `.git` file points into, whether or
+/// not it exists. A relative gitdir leaves `wt` in the path.
+pub fn main_repo(wt: &Path) -> Option<PathBuf> {
+    named_repo(wt).map(|(_, repo)| repo)
+}
+
+/// The main repo a linked worktree's `.git` file points into, if that
+/// repo's git dir is missing entirely, e.g. deleted or on an unmounted
+/// filesystem.
+pub fn missing_main_repo(wt: &Path) -> Option<PathBuf> {
+    let (common, repo) = named_repo(wt)?;
+    common.symlink_metadata().is_err().then_some(repo)
+}
+
+/// `git -C repo worktree prune`: forgets worktrees whose dirs are gone.
+/// `Err` is git's stderr, trimmed.
+pub fn worktree_prune(repo: &Path) -> Result<(), String> {
+    let args: [&OsStr; 2] = ["worktree".as_ref(), "prune".as_ref()];
+    let out = command(repo, &args)
+        .output()
+        .map_err(|e| format!("can't run git: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }

@@ -9,10 +9,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::category::artifacts::legacy_artifact_patterns;
-use crate::category::{Category, Outcome, ScanCtx, ScanOutput};
+use crate::category::{Category, Outcome, ScanCtx, ScanOutput, measure_owned, refuse};
 use crate::fmt::plural;
 use crate::fsutil::delete::delete_tree;
-use crate::fsutil::measure::{InodeSet, measure, newest_mtime_excluding};
+use crate::fsutil::measure::{InodeSet, newest_mtime_excluding};
 use crate::git::{self, WorktreeInfo};
 use crate::object::{Object, WorktreeRef};
 use crate::plan::{Entry, EntryKind, Fingerprint, Skip, fingerprint};
@@ -307,13 +307,10 @@ impl Worktrees {
         }
         let newest = newest_mtime(wt, pats);
         let idle = ctx.now - newest.max(git::last_commit_time(wt).unwrap_or(0));
-        let bytes = match measure(wt, seen) {
+        // git can't remove another user's files; it fails partway instead.
+        let bytes = match measure_owned(wt, seen, ctx.euid) {
             Ok(m) => m.bytes,
-            Err(e) => {
-                return out
-                    .skipped
-                    .push(skip(title, &format!("cannot measure: {e}")));
-            }
+            Err((reason, uid)) => return refuse(out, skip(title, &reason), wt, uid),
         };
         let (selected, note) = if ignored.is_empty() {
             (idle > cfg.idle_days as i64 * 86_400, None)
@@ -362,9 +359,12 @@ impl Worktrees {
         if tracked_by_enclosing_repo(dir) {
             return out.skipped.push(skip(title, "tracked in git"));
         }
-        let res = fingerprint(dir).and_then(|fp| Ok((fp, measure(dir, seen)?)));
-        let (fp, m) = match res {
-            Ok(x) => x,
+        let m = match measure_owned(dir, seen, ctx.euid) {
+            Ok(m) => m,
+            Err((reason, uid)) => return refuse(out, skip(title, &reason), dir, uid),
+        };
+        let fp = match fingerprint(dir) {
+            Ok(fp) => fp,
             Err(e) => {
                 return out
                     .skipped
@@ -456,9 +456,11 @@ impl Worktrees {
         if newest_mtime(&r.path, &pats) != r.newest_mtime {
             return skipped("changed since plan");
         }
-        let bytes = measure(&r.path, &mut InodeSet::default())
-            .map(|m| m.bytes)
-            .unwrap_or(0);
+        // Files another user added since the plan would stop git partway.
+        let bytes = match measure_owned(&r.path, &mut InodeSet::default(), ctx.euid) {
+            Ok(m) => m.bytes,
+            Err((reason, _)) => return skipped(&reason),
+        };
         match git::worktree_remove(&r.main, &r.path) {
             Ok(()) => Outcome::Deleted {
                 bytes,

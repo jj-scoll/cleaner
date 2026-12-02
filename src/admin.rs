@@ -5,6 +5,10 @@
 //! path is re-checked just before the prompt (still there, not a symlink,
 //! not protected, not tracked in git), and `--one-file-system` keeps `rm`
 //! from crossing into another mount.
+//!
+//! A git worktree also needs its repo to forget it: its repo is read from
+//! its `.git` file first, and `git worktree prune` runs there afterwards, as
+//! you, not root.
 
 use crate::category::Outcome;
 use crate::engine::Ctx;
@@ -12,9 +16,12 @@ use crate::log::LogLine;
 use crate::plan::{NeedsAdmin, Plan};
 use crate::tool::{PKEXEC_TIMEOUT, ToolError};
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const RM_FLAGS: [&str; 3] = ["-rf", "--one-file-system", "--"];
+
+/// The category whose items are git worktrees.
+const WORKTREES: &str = "worktrees";
 
 pub struct AdminReport {
     pub run_id: String,
@@ -22,8 +29,33 @@ pub struct AdminReport {
     pub results: Vec<(NeedsAdmin, Outcome)>,
 }
 
+/// Why `n` must not go to root's `rm` now, or else the repo to run `git
+/// worktree prune` in afterwards (worktrees only).
+fn check(n: &NeedsAdmin, ctx: &Ctx) -> Result<Option<PathBuf>, String> {
+    let worktree = n.category == WORKTREES;
+    if let Some(why) = refusal(&n.path, worktree, ctx) {
+        return Err(why);
+    }
+    if worktree {
+        worktree_repo(&n.path).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// The repo whose `git worktree prune` forgets worktree `wt` once it is
+/// gone, from `wt`'s `.git` file. Canonical, as a relative gitdir goes
+/// through `wt` itself.
+pub fn worktree_repo(wt: &Path) -> Result<PathBuf, String> {
+    let repo = crate::git::main_repo(wt).ok_or(
+        "can't tell which repository this worktree belongs to (no gitdir in its .git file)",
+    )?;
+    std::fs::canonicalize(&repo)
+        .map_err(|e| format!("its repository {} can't be found: {e}", repo.display()))
+}
+
 /// Why `path` must not go to root's `rm` now, if anything.
-fn refusal(path: &Path, ctx: &Ctx) -> Option<String> {
+fn refusal(path: &Path, worktree: bool, ctx: &Ctx) -> Option<String> {
     if !path.is_absolute() {
         return Some("not an absolute path".into());
     }
@@ -44,7 +76,13 @@ fn refusal(path: &Path, ctx: &Ctx) -> Option<String> {
     if ctx.protector.is_protected(path) {
         return Some("protected".into());
     }
-    if crate::git::repo_root(path).is_some_and(|repo| crate::git::is_tracked(&repo, path)) {
+    // A worktree is its own repo root: only an enclosing repo can track it.
+    let repo = if worktree {
+        path.parent().and_then(crate::git::repo_root)
+    } else {
+        crate::git::repo_root(path)
+    };
+    if repo.is_some_and(|repo| crate::git::is_tracked(&repo, path)) {
         return Some("tracked in git".into());
     }
     None
@@ -55,10 +93,16 @@ fn refusal(path: &Path, ctx: &Ctx) -> Option<String> {
 pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<AdminReport> {
     let _lock = crate::lock::acquire(&ctx.paths.lock_file)?;
     let run_id = Plan::new_id(ctx.now);
+    // Before rm, which deletes each worktree's `.git` file.
+    let checked: Vec<Result<Option<PathBuf>, String>> =
+        items.iter().map(|n| check(n, ctx)).collect();
     let mut results: Vec<(NeedsAdmin, Option<Outcome>)> = items
         .iter()
-        .map(|n| {
-            let refused = refusal(&n.path, ctx).map(|reason| Outcome::Skipped { reason });
+        .zip(&checked)
+        .map(|(n, c)| {
+            let refused = c.as_ref().err().map(|reason| Outcome::Skipped {
+                reason: reason.clone(),
+            });
             (n.clone(), refused)
         })
         .collect();
@@ -80,6 +124,18 @@ pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<
             });
         }
     }
+    // Git still lists a worktree root's rm deleted; prune it as you. The
+    // files are gone either way, so a failed prune is only noted.
+    for ((_, o), c) in results.iter_mut().zip(&checked) {
+        if let (Some(Outcome::Deleted { failures, .. }), Ok(Some(repo))) = (o, c)
+            && let Err(e) = crate::git::worktree_prune(repo)
+        {
+            failures.push(format!(
+                "git worktree prune in {} failed: {e}",
+                repo.display()
+            ));
+        }
+    }
     let results: Vec<(NeedsAdmin, Outcome)> = results
         .into_iter()
         .map(|(n, o)| (n, o.expect("every item settled")))
@@ -89,9 +145,13 @@ pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<
         .enumerate()
         .map(|(i, (n, o))| {
             let (word, detail) = match o {
-                Outcome::Deleted { .. } => {
-                    ("deleted", "deleted with admin rights (pkexec rm)".into())
-                }
+                Outcome::Deleted { failures, .. } => (
+                    "deleted",
+                    std::iter::once("deleted with admin rights (pkexec rm)")
+                        .chain(failures.iter().map(String::as_str))
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                ),
                 Outcome::Skipped { reason } => ("skipped", reason.clone()),
                 Outcome::Failed { error } => ("failed", error.clone()),
                 Outcome::Held { .. } => unreachable!("admin deletes never hold"),
@@ -173,6 +233,26 @@ pub fn sudo_command(paths: &[&Path]) -> String {
         cmd.push_str(&shell_quote(&p.to_string_lossy()));
     }
     cmd
+}
+
+/// `git -C <repo> worktree prune` for each repo of `items`' worktrees, to
+/// run as you after [`sudo_command`]; worktrees whose repo can't be found
+/// are left out.
+pub fn prune_commands(items: &[NeedsAdmin]) -> Vec<String> {
+    let mut cmds: Vec<String> = Vec::new();
+    for n in items.iter().filter(|n| n.category == WORKTREES) {
+        let Ok(repo) = worktree_repo(&n.path) else {
+            continue;
+        };
+        let cmd = format!(
+            "git -C {} worktree prune",
+            shell_quote(&repo.to_string_lossy())
+        );
+        if !cmds.contains(&cmd) {
+            cmds.push(cmd);
+        }
+    }
+    cmds
 }
 
 fn shell_quote(s: &str) -> String {

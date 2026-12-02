@@ -119,6 +119,40 @@ pub trait Category {
     }
 }
 
+/// Measures `path` as `euid`. `Err((reason, uid))` if it can't be deleted as
+/// you: files owned by another `uid` (root after `sudo`, a rootless
+/// container's uid), checked first so the owner is named, or unreadable dirs
+/// (`uid` `None`).
+pub fn measure_owned(
+    path: &Path,
+    seen: &mut InodeSet,
+    euid: u32,
+) -> Result<crate::fsutil::measure::Measure, (String, Option<u32>)> {
+    let m = crate::fsutil::measure::measure_as(path, seen, euid)
+        .map_err(|e| (format!("cannot measure: {e}"), None))?;
+    if m.foreign > 0 {
+        let uid = m.foreign_uid.unwrap_or(0);
+        return Err((store::foreign_reason(uid), Some(uid)));
+    }
+    if m.errors > 0 {
+        return Err(("partly unreadable".into(), None));
+    }
+    Ok(m)
+}
+
+/// Records why `path` isn't offered; a foreign `uid` also lists it for an
+/// admin-rights delete under the skip's category.
+pub fn refuse(out: &mut ScanOutput, skip: Skip, path: &Path, uid: Option<u32>) {
+    if let Some(uid) = uid {
+        out.needs_admin.push(crate::plan::NeedsAdmin {
+            category: skip.category.clone(),
+            path: path.to_path_buf(),
+            uid,
+        });
+    }
+    out.skipped.push(skip);
+}
+
 /// The `Item` targets for `paths`, their bytes counted against `seen`, and
 /// their newest mtime. `Err(reason)` if any path is protected, a symlink,
 /// partly unreadable, or holds files owned by another uid; then nothing is
