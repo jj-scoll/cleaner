@@ -187,7 +187,10 @@ fn run_rm(ctx: &Ctx, paths: &[&Path]) -> Result<String, Outcome> {
     let Some(rm) = ctx.tools.which("rm") else {
         return Err(skipped("rm is not installed"));
     };
-    let mut args: Vec<OsString> = vec![rm.into_os_string()];
+    // Only the window starts this. If it was launched from a terminal, pkexec
+    // would otherwise put its own text prompt (password, FIDO touch) on that
+    // terminal instead of the desktop's polkit agent, and fail unseen.
+    let mut args: Vec<OsString> = vec!["--disable-internal-agent".into(), rm.into_os_string()];
     args.extend(RM_FLAGS.iter().map(OsString::from));
     args.extend(paths.iter().map(|p| p.as_os_str().to_os_string()));
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();

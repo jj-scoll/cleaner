@@ -69,7 +69,7 @@ fn one_pkexec_rm_for_all_paths() {
     assert_eq!(
         tools.interactive_calls(),
         vec![format!(
-            "pkexec /fake/bin/rm -rf --one-file-system -- {} {}",
+            "pkexec --disable-internal-agent /fake/bin/rm -rf --one-file-system -- {} {}",
             h.join("a/.terragrunt-cache").display(),
             h.join("b/build").display()
         )]
