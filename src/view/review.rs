@@ -2,6 +2,7 @@
 //! selection. Only plan entries can be selected; report-only rows never.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{category_label, category_order};
@@ -17,7 +18,7 @@ pub struct Row {
     /// The GUI's title: `title`, except that a project-artifacts row shows its
     /// repo and its path in it, or outside a repo its folder name (its path
     /// goes in `path`), a CACHEDIR.TAG row its repo and path in it, or else
-    /// `parent/name`, and a worktree row `repo · folder`.
+    /// `parent/name`, and a worktree row `repo · branch`.
     pub heading: String,
     pub bytes: u64,
     pub reason: String,
@@ -283,9 +284,10 @@ fn artifact_dir(e: &Entry, home: Option<&Path>) -> Option<PathBuf> {
     })
 }
 
-/// The heading of artifacts folder `dir` inside a git repo: the repo's folder
-/// name, then `dir`'s path in it; in a linked worktree, its main repo's name,
-/// then the worktree's folder and the rest. `None` outside a repo. Looks
+/// The heading of artifacts folder `dir` inside a git repo: the repo's name
+/// (`repo_name`), then `dir`'s path in it; in a linked worktree, its main
+/// repo's name, then its branch (detached: its folder) and the rest. `None`
+/// outside a repo. Looks
 /// below `home` (never at it) for folders in it, else below `/`.
 fn repo_heading(dir: &Path, home: &Path) -> Option<String> {
     let root = dir
@@ -294,28 +296,56 @@ fn repo_heading(dir: &Path, home: &Path) -> Option<String> {
         .find(|a| a.join(".git").exists())?;
     let below = dir.strip_prefix(root).ok()?;
     // A linked worktree's `.git` file reads `gitdir: <main>/.git/worktrees/<id>`.
-    let main = std::fs::read_to_string(root.join(".git"))
+    let linked = std::fs::read_to_string(root.join(".git"))
         .ok()
         .and_then(|text| {
-            let gitdir = PathBuf::from(text.strip_prefix("gitdir:")?.trim());
+            let gitdir = root.join(text.strip_prefix("gitdir:")?.trim());
             let worktrees = gitdir.parent()?;
-            let main = worktrees.parent()?.parent()?;
+            let main = worktrees.parent()?.parent()?.to_path_buf();
             worktrees
                 .ends_with(".git/worktrees")
-                .then(|| main.to_path_buf())
+                .then_some((main, gitdir))
         });
-    let (repo, rest) = match &main {
-        Some(main) => (
-            main.as_path(),
-            [root.file_name()?].into_iter().chain(below).collect(),
-        ),
+    let (repo, rest) = match &linked {
+        // Its branch, else (detached) its folder name, then the rest.
+        Some((main, gitdir)) => {
+            let head = std::fs::read_to_string(gitdir.join("HEAD")).ok();
+            let branch = head
+                .as_deref()
+                .and_then(|h| h.trim().strip_prefix("ref: refs/heads/"));
+            let first = branch.map(OsStr::new).or(root.file_name())?;
+            (main.as_path(), [first].into_iter().chain(below).collect())
+        }
         None => (root, below.to_path_buf()),
     };
-    let repo = repo.file_name()?.to_string_lossy();
+    let repo = repo_name(repo)?;
     Some(match rest.as_os_str().is_empty() {
-        true => repo.into_owned(),
+        true => repo,
         false => format!("{repo} · {}", rest.display()),
     })
+}
+
+/// The name of the repo whose main worktree is `main`: the last part of its
+/// `origin` URL without `.git`, else its folder name.
+fn repo_name(main: &Path) -> Option<String> {
+    let config = std::fs::read_to_string(main.join(".git/config")).unwrap_or_default();
+    let mut origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            origin = line == "[remote \"origin\"]";
+        } else if let Some((key, url)) = line.split_once('=')
+            && origin
+            && key.trim() == "url"
+        {
+            let url = url.trim().trim_matches('"').trim_end_matches('/');
+            let last = url.rsplit(['/', ':']).next().unwrap_or(url);
+            let name = last.strip_suffix(".git").unwrap_or(last);
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
+        }
+    }
+    Some(main.file_name()?.to_string_lossy().into_owned())
 }
 
 /// A row for `e`; paths go under `~` when `home` is set, `repos` heads
@@ -372,10 +402,13 @@ fn row_in(
             let heading = match &e.kind {
                 EntryKind::Object {
                     obj: Object::Worktree(w),
-                } => match (name(&w.main), name(&w.path)) {
-                    (Some(repo), Some(n)) => format!("{repo} · {n}"),
-                    _ => e.title.clone(),
-                },
+                } => {
+                    let repo = repos.get(&w.main).cloned().or_else(|| name(&w.main));
+                    match (repo, w.branch.clone().or_else(|| name(&w.path))) {
+                        (Some(repo), Some(n)) => format!("{repo} · {n}"),
+                        _ => e.title.clone(),
+                    }
+                }
                 EntryKind::Object {
                     obj: Object::OrphanWorktree { path, .. },
                 } => name(path).unwrap_or_else(|| e.title.clone()),
@@ -496,6 +529,13 @@ impl ReviewModel {
         let plan = &self.plan;
         self.repos = (plan.entries.iter().chain(&plan.report_only))
             .filter_map(|e| {
+                // A worktree row: its main repo's name.
+                if let EntryKind::Object {
+                    obj: Object::Worktree(w),
+                } = &e.kind
+                {
+                    return Some((w.main.clone(), repo_name(&w.main)?));
+                }
                 let dir = artifact_dir(e, Some(&home))?;
                 let heading = repo_heading(&dir, &home)?;
                 Some((dir, heading))

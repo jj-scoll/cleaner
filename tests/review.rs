@@ -773,6 +773,94 @@ fn cachedir_row_heading_in_repo() {
     }
 }
 
+/// The repo is named by its `origin` URL's last part (any clone folder), and a
+/// linked worktree shows its branch after it; no origin: the folder name.
+#[test]
+fn repo_named_by_origin_and_worktree_by_branch() {
+    let h = tempfile::TempDir::new().unwrap();
+    let home = h.path();
+    let write = |rel: &str, text: &str| {
+        let p = home.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let ssh = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:Org/frank.git\n";
+    write("audit/.git/config", ssh);
+    let https = "[remote \"up\"]\n\turl = https://x/y/other\n[remote \"origin\"]\n\turl = https://github.com/org/frank\n";
+    write("monitoring/.git/config", https);
+    write(
+        "plain/.git/config",
+        "[remote \"origin\"]\n url = /srv/git/chat.git\n",
+    );
+    write("noorigin/.git/config", "[core]\n\tbare = false\n");
+    for (wt, head) in [
+        ("agent-a1", "ref: refs/heads/fix/x\n"),
+        ("agent-b2", "0123abc\n"),
+    ] {
+        let gitdir = home.join("audit/.git/worktrees").join(wt);
+        write(&format!("audit/.git/worktrees/{wt}/HEAD"), head);
+        write(
+            &format!("wt/{wt}/.git"),
+            &format!("gitdir: {}\n", gitdir.display()),
+        );
+    }
+    let projects = [
+        ("audit", "frank"),
+        ("audit/web", "frank · web"),
+        ("monitoring", "frank"),
+        ("plain", "chat"),
+        ("noorigin/ui", "noorigin · ui"),
+        ("wt/agent-a1", "frank · fix/x"),
+        ("wt/agent-a1/web", "frank · fix/x/web"),
+        ("wt/agent-b2", "frank · agent-b2"),
+    ];
+    let mut entries: Vec<Entry> = projects
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| {
+            let target = home.join(title).join("target");
+            at(
+                &format!("artifacts:{i}"),
+                title,
+                10,
+                &[target.to_str().unwrap()],
+            )
+        })
+        .collect();
+    let cache = home.join("wt/agent-a1/.ruff_cache");
+    entries.push(at(
+        "cache",
+        "~/wt/agent-a1/.ruff_cache",
+        10,
+        &[cache.to_str().unwrap()],
+    ));
+    for (id, branch) in [("wt:0", Some("fix/x")), ("wt:1", None)] {
+        let mut e = worktree(id, home.join("wt/agent-a1").to_str().unwrap(), 0);
+        if let EntryKind::Object {
+            obj: Object::Worktree(w),
+        } = &mut e.kind
+        {
+            w.main = home.join("audit");
+            w.branch = branch.map(Into::into);
+        }
+        entries.push(e);
+    }
+    let mut m = ReviewModel::new(plan(entries, vec![], vec![]));
+    m.set_home(home.into());
+    let rows = &m.groups(None)[0].rows;
+    let heading = |id: &str| rows.iter().find(|r| r.id == id).unwrap().heading.clone();
+    for (i, (title, want)) in projects.iter().enumerate() {
+        assert_eq!(
+            heading(&format!("artifacts:{i}")),
+            *want,
+            "heading for {title}"
+        );
+    }
+    assert_eq!(heading("cache"), "frank · fix/x/.ruff_cache");
+    assert_eq!(heading("wt:0"), "frank · fix/x");
+    assert_eq!(heading("wt:1"), "frank · agent-a1");
+}
+
 /// A worktree row is headed `repo · folder`; an orphan by its folder name.
 #[test]
 fn worktree_row_heading_is_repo_and_folder() {
