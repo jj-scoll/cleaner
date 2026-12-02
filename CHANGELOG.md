@@ -7,6 +7,12 @@ published as its release notes.
 
 ## Unreleased
 
+### Fixed
+- "Delete with admin rights" asks through the desktop's polkit dialog even
+  when the window was started from a terminal. Before, pkexec put its
+  password or security-key prompt on that terminal, unseen, and failed with
+  "Not authorized".
+
 ## v0.4.1 - 2026-12-02
 
 ### Fixed
