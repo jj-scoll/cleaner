@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.6.0 - 2026-12-02
+
 ### Changed
 
 - Browser and Electron caches (Chrome, Claude, Teams, …) are no longer
