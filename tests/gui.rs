@@ -10,7 +10,7 @@ use cleaner::fsutil::usage::{Node, Tree, UsageIndex};
 use cleaner::gui::block_close_while;
 use cleaner::gui::dashboard::DashboardPage;
 use cleaner::gui::history::HistoryPage;
-use cleaner::gui::review::ReviewPage;
+use cleaner::gui::review::{Node as ListNode, ReviewPage, node_of};
 use cleaner::gui::settings::SettingsPage;
 use cleaner::gui::testing::{TestApp, texts};
 use cleaner::gui::usage::UsagePage;
@@ -137,18 +137,98 @@ fn model(p: Plan) -> Rc<RefCell<ReviewModel>> {
     Rc::new(RefCell::new(ReviewModel::new(p)))
 }
 
-/// Every CheckButton under `w`, depth-first.
-fn check_buttons(w: &gtk::Widget) -> Vec<gtk::CheckButton> {
+const MIB: u64 = 1 << 20;
+
+/// Runs the main loop for about `ms` milliseconds, so lists lay out and
+/// bind their rows and timers (search delay) fire.
+fn pump(ms: u64) {
+    let ctx = gtk::glib::MainContext::default();
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        while ctx.iteration(false) {}
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Shows `page` in a tall window so its list builds the rows on screen.
+fn on_screen(page: &ReviewPage) -> gtk::Window {
+    let nav = adw::NavigationView::new();
+    nav.push(&page.page());
+    let win = gtk::Window::builder()
+        .default_width(1000)
+        .default_height(1400)
+        .child(&nav)
+        .build();
+    win.present();
+    pump(200);
+    win
+}
+
+/// What each list row (open folds included) is: an entry's title, a
+/// fold's or note's text, a match's path.
+fn listed(page: &ReviewPage) -> Vec<String> {
+    let m = page.list_model();
+    (0..m.n_items())
+        .filter_map(|i| m.item(i).and_downcast::<gtk::TreeListRow>())
+        .filter_map(|r| node_of(&r))
+        .map(|n| match n {
+            ListNode::Entry(r, _) | ListNode::Report(r) => r.title,
+            ListNode::Tail(_) => "<tail>".into(),
+            ListNode::NotOffered(..) => "<not offered>".into(),
+            ListNode::Skipped(s) => format!("⊘ {}", s.title),
+            ListNode::Match { path, .. } => path,
+            ListNode::Note(t) => t,
+        })
+        .collect()
+}
+
+/// The list row whose node `pick` accepts.
+fn row_where(page: &ReviewPage, pick: impl Fn(&ListNode) -> bool) -> gtk::TreeListRow {
+    let m = page.list_model();
+    (0..m.n_items())
+        .filter_map(|i| m.item(i).and_downcast::<gtk::TreeListRow>())
+        .find(|r| node_of(r).is_some_and(|n| pick(&n)))
+        .expect("a matching row")
+}
+
+/// Every widget of type `T` under `w`, depth-first.
+fn all<T: IsA<gtk::Widget>>(w: &gtk::Widget) -> Vec<T> {
     let mut out = Vec::new();
-    if let Some(c) = w.downcast_ref::<gtk::CheckButton>() {
-        out.push(c.clone());
+    if let Some(x) = w.downcast_ref::<T>() {
+        out.push(x.clone());
     }
     let mut child = w.first_child();
     while let Some(c) = child {
-        out.extend(check_buttons(&c));
+        out.extend(all::<T>(&c));
         child = c.next_sibling();
     }
     out
+}
+
+fn check_buttons(w: &gtk::Widget) -> Vec<gtk::CheckButton> {
+    all::<gtk::CheckButton>(w)
+}
+
+/// Visible check buttons (bound list rows).
+fn row_checks(page: &ReviewPage) -> Vec<gtk::CheckButton> {
+    all::<gtk::CheckButton>(page.page().upcast_ref())
+        .into_iter()
+        .filter(|c| c.is_visible())
+        .collect()
+}
+
+fn button(page: &ReviewPage, label: &str) -> gtk::Button {
+    all::<gtk::Button>(page.page().upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no {label:?} button"))
+}
+
+fn chip(page: &ReviewPage, label: &str) -> gtk::ToggleButton {
+    all::<gtk::ToggleButton>(page.page().upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some(label))
+        .unwrap_or_else(|| panic!("no {label:?} chip"))
 }
 
 fn clean_label(page: &ReviewPage) -> String {
@@ -157,30 +237,22 @@ fn clean_label(page: &ReviewPage) -> String {
 
 fn review_toggle_updates_clean_button() {
     let m = model(plan(vec![
-        entry("trash:0", "trash", 1024, true),
-        entry("trash:1", "trash", 1024, true),
+        entry("trash:0", "trash", 20 * MIB, true),
+        entry("trash:1", "trash", 20 * MIB, true),
     ]));
     let page = ReviewPage::new(m.clone(), None);
-    assert_eq!(clean_label(&page), "Clean selected (2.0 KiB)");
-    let checks = check_buttons(page.page().upcast_ref());
-    // Row check buttons sit inside their ActionRow; the group-level one doesn't.
-    let in_row = |c: &gtk::CheckButton| c.ancestor(adw::ActionRow::static_type()).is_some();
-    let row_check = checks
-        .iter()
-        .find(|c| in_row(c))
-        .expect("a row check button");
-    row_check.set_active(false);
-    assert_eq!(clean_label(&page), "Clean selected (1.0 KiB)");
+    let _win = on_screen(&page);
+    assert_eq!(clean_label(&page), "Clean selected (40.0 MiB)");
+    let checks = row_checks(&page);
+    assert_eq!(checks.len(), 2, "one check per row");
+    checks[0].set_active(false);
+    assert_eq!(clean_label(&page), "Clean selected (20.0 MiB)");
     assert_eq!(m.borrow().selected_ids(&Filter::default()).len(), 1);
 
-    let group_check = checks
-        .iter()
-        .find(|c| !in_row(c))
-        .expect("a group check button");
-    group_check.set_active(true);
-    assert_eq!(clean_label(&page), "Clean selected (2.0 KiB)");
-    assert!(row_check.is_active(), "group check re-ticks the row");
-    group_check.set_active(false);
+    button(&page, "Select all shown").emit_clicked();
+    assert_eq!(clean_label(&page), "Clean selected (40.0 MiB)");
+    assert!(checks[0].is_active(), "select shown re-ticks the row");
+    button(&page, "Clear shown").emit_clicked();
     assert_eq!(clean_label(&page), "Clean selected (0 B)");
     assert!(
         !page.clean_button().is_sensitive(),
@@ -191,7 +263,7 @@ fn review_toggle_updates_clean_button() {
 fn review_marks_skipped_and_permanent() {
     let mut p = plan(vec![Entry {
         permanent: true,
-        ..entry("trash:0", "trash", 1024, true)
+        ..entry("trash:0", "trash", 20 * MIB, true)
     }]);
     p.skipped.push(Skip {
         category: "trash".into(),
@@ -199,9 +271,14 @@ fn review_marks_skipped_and_permanent() {
         reason: "in use".into(),
     });
     let page = ReviewPage::new(model(p), None);
+    let _win = on_screen(&page);
+    row_where(&page, |n| matches!(n, ListNode::NotOffered(..))).set_expanded(true);
+    pump(100);
     let t = texts(&page.page());
+    assert_has(&t, "Not offered (1)");
     assert_has(&t, "⊘ locked");
     assert_has(&t, "permanent");
+    assert_has(&t, "Trash");
 }
 
 /// Sets the mtime of `path` and everything under it to `days` ago.
@@ -234,7 +311,7 @@ fn review_store_children_under_tilde() {
     let p = plan(vec![Entry {
         title: "~/.cache/s".into(),
         kind: EntryKind::StoreRule { rule },
-        ..entry("caches:0", "caches", 1000, true)
+        ..entry("caches:0", "caches", 20 * MIB, true)
     }]);
     let m = model(p);
     // The row loads its matches with `Paths::from_env`.
@@ -247,17 +324,13 @@ fn review_store_children_under_tilde() {
         std::env::remove_var("XDG_CONFIG_HOME");
     }
     let page = ReviewPage::new(m.clone(), None);
-    let row = expander_rows(page.page().upcast_ref())
-        .pop()
-        .expect("a store row");
-    row.set_expanded(true);
-    let ctx = gtk::glib::MainContext::default();
+    let _win = on_screen(&page);
+    row_where(&page, |n| matches!(n, ListNode::Entry(_, Some(_)))).set_expanded(true);
     let start = std::time::Instant::now();
-    while has(&texts(&page.page()), "Loading…")
+    while listed(&page).iter().any(|t| t == "Loading…")
         && start.elapsed() < std::time::Duration::from_secs(10)
     {
-        ctx.iteration(false);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        pump(10);
     }
     for (v, val) in saved {
         match val {
@@ -265,6 +338,9 @@ fn review_store_children_under_tilde() {
             None => unsafe { std::env::remove_var(v) },
         }
     }
+    let l = listed(&page);
+    assert!(l.iter().any(|t| t == "~/.cache/s/a"), "{l:#?}");
+    pump(100);
     let t = texts(&page.page());
     assert_has(&t, "~/.cache/s/a");
     assert!(
@@ -278,87 +354,141 @@ fn review_store_children_under_tilde() {
     );
 }
 
-/// Every ExpanderRow under `w`, depth-first.
-fn expander_rows(w: &gtk::Widget) -> Vec<adw::ExpanderRow> {
-    let mut out = Vec::new();
-    if let Some(r) = w.downcast_ref::<adw::ExpanderRow>() {
-        out.push(r.clone());
-    }
-    let mut child = w.first_child();
-    while let Some(c) = child {
-        out.extend(expander_rows(&c));
-        child = c.next_sibling();
-    }
-    out
+fn review_lists_ranked_rows() {
+    let p = plan(vec![
+        Entry {
+            title: "small".into(),
+            ..entry("trash:1", "trash", 1024, true)
+        },
+        Entry {
+            title: "thirty".into(),
+            ..entry("caches:0", "caches", 30 * MIB, false)
+        },
+        Entry {
+            title: "fifty".into(),
+            ..entry("trash:0", "trash", 50 * MIB, false)
+        },
+    ]);
+    let page = ReviewPage::new(model(p), None);
+    let _win = on_screen(&page);
+    assert_eq!(listed(&page), ["fifty", "thirty", "<tail>"]);
+    let t = texts(&page.page());
+    assert_has(&t, "1 small item under 10.0 MiB · 1.0 KiB · 1 ticked");
+    assert_has(&t, "Tool caches");
+    assert_eq!(
+        clean_label(&page),
+        "Clean selected (1.0 KiB)",
+        "ticked tail rows count"
+    );
+
+    row_where(&page, |n| matches!(n, ListNode::Tail(_))).set_expanded(true);
+    pump(100);
+    assert_eq!(listed(&page), ["fifty", "thirty", "<tail>", "small"]);
+    // Unticking the small row updates the tail line.
+    let small = row_checks(&page)
+        .into_iter()
+        .find(|c| c.is_active())
+        .expect("the ticked small row");
+    small.set_active(false);
+    assert_has(
+        &texts(&page.page()),
+        "1 small item under 10.0 MiB · 1.0 KiB",
+    );
 }
 
-fn review_filter_shows_one_group() {
+fn review_all_small_plan() {
+    let page = ReviewPage::new(
+        model(plan(vec![entry("trash:0", "trash", 10, false)])),
+        None,
+    );
+    let _win = on_screen(&page);
+    assert_eq!(listed(&page), ["<tail>"]);
+    assert!(!page.clean_button().is_sensitive());
+    assert!(
+        !button(&page, "Select all shown").is_sensitive(),
+        "tail is closed"
+    );
+    let empty = ReviewPage::new(model(plan(vec![])), None);
+    assert!(listed(&empty).is_empty());
+}
+
+fn review_chip_filters_rows() {
     let p = plan(vec![
-        entry("caches:0", "caches", 1024, true),
-        entry("trash:0", "trash", 1024, true),
+        entry("caches:0", "caches", 20 * MIB, true),
+        entry("trash:0", "trash", 30 * MIB, true),
     ]);
     let page = ReviewPage::new(model(p), Some("trash".into()));
-    let t = texts(&page.page());
-    assert_has(&t, "Trash");
-    assert!(
-        !has(&t, "Tool caches"),
-        "filtered page shows other categories: {t:#?}"
+    let _win = on_screen(&page);
+    assert_eq!(page.page().title(), "Review plan");
+    assert!(chip(&page, "Trash 1").is_active());
+    assert_eq!(listed(&page), ["title trash:0"]);
+    assert_eq!(clean_label(&page), "Clean selected (30.0 MiB)");
+    chip(&page, "All 2").set_active(true);
+    assert_eq!(listed(&page), ["title trash:0", "title caches:0"]);
+    assert_eq!(clean_label(&page), "Clean selected (50.0 MiB)");
+}
+
+fn review_search_filters_and_clean_follows() {
+    let p = plan(vec![
+        entry("caches:0", "caches", 20 * MIB, true),
+        entry("trash:0", "trash", 30 * MIB, true),
+    ]);
+    let page = ReviewPage::new(model(p), None);
+    let _win = on_screen(&page);
+    // The header's; the sort picker holds a search entry of its own.
+    let search = all::<gtk::SearchEntry>(page.page().upcast_ref())
+        .into_iter()
+        .next()
+        .expect("a search entry");
+    search.set_text("CACHES:0");
+    pump(400);
+    assert_eq!(listed(&page), ["title caches:0"]);
+    assert_eq!(clean_label(&page), "Clean selected (20.0 MiB)");
+    search.set_text("");
+    pump(400);
+    assert_eq!(listed(&page).len(), 2);
+    assert_eq!(clean_label(&page), "Clean selected (50.0 MiB)");
+}
+
+fn review_select_shown_keeps_other_chips() {
+    let p = plan(vec![
+        entry("caches:0", "caches", 20 * MIB, true),
+        entry("trash:0", "trash", 30 * MIB, true),
+    ]);
+    let m = model(p);
+    let page = ReviewPage::new(m.clone(), Some("trash".into()));
+    let _win = on_screen(&page);
+    button(&page, "Clear shown").emit_clicked();
+    assert_eq!(
+        m.borrow().selected_ids(&Filter::default()),
+        ["caches:0"],
+        "only the shown chip's rows are cleared"
     );
-    assert_eq!(clean_label(&page), "Clean selected (1.0 KiB)");
-}
-
-/// Titles of the ActionRows under `w`, in display order.
-fn row_titles(w: &gtk::Widget) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(r) = w.downcast_ref::<adw::ActionRow>() {
-        out.push(r.title().to_string());
-    }
-    let mut child = w.first_child();
-    while let Some(c) = child {
-        out.extend(row_titles(&c));
-        child = c.next_sibling();
-    }
-    out
-}
-
-fn find_dropdown(w: &gtk::Widget) -> Option<gtk::DropDown> {
-    if let Some(d) = w.downcast_ref::<gtk::DropDown>() {
-        return Some(d.clone());
-    }
-    let mut child = w.first_child();
-    while let Some(c) = child {
-        if let Some(d) = find_dropdown(&c) {
-            return Some(d);
-        }
-        child = c.next_sibling();
-    }
-    None
+    button(&page, "Select all shown");
 }
 
 fn review_sort_picker_reorders_rows() {
     let small = Entry {
         title: "a small".into(),
-        ..entry("trash:0", "trash", 1024, true)
+        ..entry("trash:0", "trash", 20 * MIB, true)
     };
     let big = Entry {
         title: "b big".into(),
-        ..entry("trash:1", "trash", 4096, true)
+        ..entry("caches:1", "caches", 40 * MIB, true)
     };
     let m = model(plan(vec![small, big]));
     let page = ReviewPage::new(m.clone(), None);
     let picked = Rc::new(RefCell::new(Vec::new()));
     let p = picked.clone();
     page.connect_sort(move |s| p.borrow_mut().push(s));
-    assert_eq!(
-        row_titles(page.page().upcast_ref()),
-        ["b big", "a small"],
-        "largest first"
-    );
+    assert_eq!(listed(&page), ["b big", "a small"], "largest first");
 
-    let picker = find_dropdown(page.page().upcast_ref()).expect("a sort picker");
+    let picker = all::<gtk::DropDown>(page.page().upcast_ref())
+        .pop()
+        .expect("a sort picker");
     picker.set_selected(1);
     assert_eq!(m.borrow().sort(), Sort::Name);
-    assert_eq!(row_titles(page.page().upcast_ref()), ["a small", "b big"]);
+    assert_eq!(listed(&page), ["a small", "b big"], "across categories");
     assert_eq!(
         *picked.borrow(),
         [Sort::Name],
@@ -366,7 +496,7 @@ fn review_sort_picker_reorders_rows() {
     );
     assert_eq!(
         clean_label(&page),
-        "Clean selected (5.0 KiB)",
+        "Clean selected (60.0 MiB)",
         "re-listing keeps the selection"
     );
 }
@@ -897,9 +1027,16 @@ fn main() {
             "review_store_children_under_tilde",
             review_store_children_under_tilde,
         ),
+        ("review_lists_ranked_rows", review_lists_ranked_rows),
+        ("review_all_small_plan", review_all_small_plan),
+        ("review_chip_filters_rows", review_chip_filters_rows),
         (
-            "review_filter_shows_one_group",
-            review_filter_shows_one_group,
+            "review_search_filters_and_clean_follows",
+            review_search_filters_and_clean_follows,
+        ),
+        (
+            "review_select_shown_keeps_other_chips",
+            review_select_shown_keeps_other_chips,
         ),
         (
             "review_sort_picker_reorders_rows",

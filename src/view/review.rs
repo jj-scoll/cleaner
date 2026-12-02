@@ -524,6 +524,10 @@ impl ReviewModel {
         any
     }
 
+    pub fn is_selected(&self, id: &str) -> bool {
+        self.selected.contains(id)
+    }
+
     /// Selects or deselects one plan entry; other ids are ignored.
     pub fn set(&mut self, id: &str, on: bool) {
         if !self.plan.entries.iter().any(|e| e.id == id) {

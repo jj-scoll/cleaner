@@ -325,6 +325,7 @@ impl App {
         }
         let mut model = ReviewModel::new(plan.clone());
         model.set_sort(Sort::load(&self.paths.state_dir));
+        model.set_home(self.paths.home.clone());
         let hold = self.hold_preview(&plan);
         let held = hold.is_some();
         model.set_hold(hold);
