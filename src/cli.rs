@@ -400,6 +400,9 @@ fn cmd_show(id: Option<String>, json: bool, sort: Sort) -> anyhow::Result<i32> {
             "To delete them (or use the window's \"Delete with admin rights\"):\n  {}",
             cleaner::admin::sudo_command(&paths)
         );
+        for cmd in cleaner::admin::prune_commands(&plan.needs_admin) {
+            println!("  {cmd}");
+        }
     }
     if !plan.report_only.is_empty() {
         println!("\nReport only");

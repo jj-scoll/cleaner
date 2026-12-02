@@ -109,7 +109,14 @@ impl Fx {
     }
 
     fn scan_with(&self, cfg: Config) -> ScanOutput {
-        with_ctx(&self.home, cfg, |ctx| {
+        with_ctx(&self.home, cfg, common::my_uid(), |ctx| {
+            Worktrees.scan(ctx, &mut InodeSet::default()).unwrap()
+        })
+    }
+
+    /// Scans as `euid`, so every file reads as another user's.
+    fn scan_as(&self, euid: u32) -> ScanOutput {
+        with_ctx(&self.home, Config::default(), euid, |ctx| {
             Worktrees.scan(ctx, &mut InodeSet::default()).unwrap()
         })
     }
@@ -119,11 +126,17 @@ impl Fx {
     }
 
     fn apply(&self, e: &Entry) -> Outcome {
-        with_ctx(&self.home, Config::default(), |ctx| Worktrees.apply(e, ctx))
+        self.apply_as(e, common::my_uid())
+    }
+
+    fn apply_as(&self, e: &Entry, euid: u32) -> Outcome {
+        with_ctx(&self.home, Config::default(), euid, |ctx| {
+            Worktrees.apply(e, ctx)
+        })
     }
 }
 
-fn with_ctx<R>(home: &Path, cfg: Config, f: impl FnOnce(&ScanCtx) -> R) -> R {
+fn with_ctx<R>(home: &Path, cfg: Config, euid: u32, f: impl FnOnce(&ScanCtx) -> R) -> R {
     let protector = Protector::new(home, &cfg.protect);
     let tools = common::FakeRunner::new();
     let ctx = ScanCtx {
@@ -132,7 +145,7 @@ fn with_ctx<R>(home: &Path, cfg: Config, f: impl FnOnce(&ScanCtx) -> R) -> R {
         config: &cfg,
         protector: &protector,
         tools: &tools,
-        euid: common::my_uid(),
+        euid,
         usage: None,
         hold: None,
     };
@@ -535,6 +548,76 @@ fn apply_orphan_deletes_dir() {
     }
     assert!(!wt.exists());
     assert!(fx.repo.join("README").exists());
+}
+
+// ---- another user's files (e.g. root's, after `sudo terraform`) ----
+
+/// `(category, path, uid)` of each `needs_admin` item.
+fn admin_items(out: &ScanOutput) -> Vec<(&str, PathBuf, u32)> {
+    out.needs_admin
+        .iter()
+        .map(|n| (n.category.as_str(), n.path.clone(), n.uid))
+        .collect()
+}
+
+/// `git worktree remove` can't delete another user's files: it would fail
+/// with "Directory not empty" on every run. Scanning as another euid makes
+/// every file foreign.
+#[test]
+fn foreign_owned_worktree_skipped() {
+    let fx = Fx::new();
+    let wt = fx.merged("root");
+    fx.age(10);
+
+    let out = fx.scan_as(common::my_uid() + 1);
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped
+            .iter()
+            .any(|s| s.title == "wt/root" && s.reason.contains("owned by uid")),
+        "{:?}",
+        out.skipped
+    );
+    assert_eq!(
+        admin_items(&out),
+        vec![("worktrees", wt.canonicalize().unwrap(), common::my_uid())]
+    );
+}
+
+#[test]
+fn foreign_owned_orphan_skipped() {
+    let fx = Fx::new();
+    let wt = fx.merged("gone");
+    std::fs::remove_dir_all(fx.repo.join(".git/worktrees/gone")).unwrap();
+    fx.age(10);
+
+    let out = fx.scan_as(common::my_uid() + 1);
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(
+        out.skipped
+            .iter()
+            .any(|s| s.title == "wt/gone" && s.reason.contains("owned by uid")),
+        "{:?}",
+        out.skipped
+    );
+    assert_eq!(admin_items(&out), vec![("worktrees", wt, common::my_uid())]);
+}
+
+/// Files another user added after the plan stop `git worktree remove`
+/// before it deletes the rest of the worktree.
+#[test]
+fn apply_skips_worktree_now_holding_foreign_files() {
+    let fx = Fx::new();
+    let wt = fx.merged("later");
+    fx.age(10);
+    let out = fx.scan();
+    let e = only_entry(&out);
+
+    match fx.apply_as(e, common::my_uid() + 1) {
+        Outcome::Skipped { reason } => assert!(reason.contains("owned by uid"), "{reason}"),
+        other => panic!("expected Skipped, got {other:?}"),
+    }
+    assert!(wt.join("later.txt").exists());
 }
 
 // ---- mount points (§6.2): `git worktree remove` doesn't stop at mounts ----

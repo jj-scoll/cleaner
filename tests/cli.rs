@@ -267,6 +267,35 @@ fn cli_show_prints_sudo_command_for_needs_admin() {
         ));
 }
 
+/// Root's rm leaves the worktree in git's list; `show` adds the prune.
+#[test]
+fn cli_show_prints_worktree_prune_for_needs_admin() {
+    let env = Env::new();
+    env.plan();
+    let repo = env.home().join("my repo");
+    std::fs::create_dir_all(repo.join(".git/worktrees/w")).unwrap();
+    let wt = env.home().join("w");
+    let gitdir = format!("gitdir: {}\n", repo.join(".git/worktrees/w").display());
+    mkfile(&wt.join("x"), 10);
+    std::fs::write(wt.join(".git"), gitdir).unwrap();
+    let id = env.plan_ids().pop().unwrap();
+    let file = env.plans_dir().join(format!("{id}.json"));
+    let mut v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    v["needs_admin"] = serde_json::json!([
+        {"category": "worktrees", "path": wt, "uid": 0},
+    ]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let repo = repo.canonicalize().unwrap();
+    env.cmd(&["show"])
+        .assert()
+        .success()
+        .stdout(contains(format!(
+            "sudo rm -rf --one-file-system -- {}\n  git -C '{}' worktree prune\n",
+            wt.display(),
+            repo.display()
+        )));
+}
+
 #[test]
 fn cli_plan_then_show() {
     let env = Env::new();

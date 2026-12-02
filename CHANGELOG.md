@@ -7,6 +7,14 @@ published as its release notes.
 
 ## Unreleased
 
+### Fixed
+- Finished git worktrees holding files owned by another user (root's
+  `github-runner/*.zip` after a `sudo terraform` run) are skipped with the
+  reason and listed under "Needs admin rights", instead of being offered
+  and then failing with "Directory not empty" on every run. Deleting them
+  with admin rights then runs `git worktree prune` in their repo as you,
+  and `cleaner show` prints that command after the `sudo rm` line.
+
 ## v0.4.0 - 2026-12-02
 
 ### Added
