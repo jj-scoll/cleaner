@@ -15,7 +15,8 @@ use crate::fmt::{human_bytes, plural};
 use crate::plan::{EntryKind, Skip};
 use crate::view::category_label;
 use crate::view::review::{
-    Confirm, Filter, OLDER_THAN, ReviewModel, Row, Sort, row_subtitle, short_age,
+    Confirm, Filter, OLDER_THAN, PERIOD_UNITS, ReviewModel, Row, Sort, period_days, row_subtitle,
+    short_age,
 };
 
 /// One line of the list, held in a `glib::BoxedAnyObject`.
@@ -616,6 +617,38 @@ fn older_menu(i: &Rc<Inner>) -> gtk::MenuButton {
         });
         list.append(&b);
     }
+    // A custom period: a whole number of days, weeks, months or years.
+    let spin = gtk::SpinButton::with_range(1.0, 9999.0, 1.0);
+    spin.set_numeric(true);
+    spin.set_value(45.0);
+    let unit = gtk::DropDown::from_strings(&PERIOD_UNITS);
+    let select = gtk::Button::with_label("Select");
+    let (w, p, s, u) = (
+        Rc::downgrade(i),
+        popover.downgrade(),
+        spin.downgrade(),
+        unit.downgrade(),
+    );
+    select.connect_clicked(move |_| {
+        let (Some(i), Some(s), Some(u)) = (w.upgrade(), s.upgrade(), u.upgrade()) else {
+            return;
+        };
+        // Commit a number typed but not yet entered.
+        s.update();
+        let name = PERIOD_UNITS.get(u.selected() as usize).copied();
+        let days = period_days(s.value_as_int().into(), name.unwrap_or_default());
+        let f = i.filter.borrow().clone();
+        i.model.borrow_mut().select_older(&f, days, i.now);
+        if let Some(p) = p.upgrade() {
+            p.popdown();
+        }
+        sync(&i);
+    });
+    let custom = gtk::Box::builder().spacing(6).margin_top(6).build();
+    custom.append(&spin);
+    custom.append(&unit);
+    custom.append(&select);
+    list.append(&custom);
     gtk::MenuButton::builder()
         .label("Select older than")
         .popover(&popover)

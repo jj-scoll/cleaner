@@ -4,7 +4,8 @@ use cleaner::object::Operation;
 use cleaner::object::{Object, WorktreeRef};
 use cleaner::plan::{Entry, EntryKind, Fingerprint, Plan, Skip, Target};
 use cleaner::view::review::{
-    Confirm, Filter, OLDER_THAN, ReviewModel, Sort, entry_line, row_subtitle, short_age,
+    Confirm, Filter, OLDER_THAN, ReviewModel, Sort, entry_line, period_days, row_subtitle,
+    short_age,
 };
 use std::collections::BTreeMap;
 
@@ -881,4 +882,12 @@ fn older_than_presets() {
     let days: Vec<i64> = OLDER_THAN.iter().map(|(_, d)| *d).collect();
     assert_eq!(days, [30, 90, 182, 365]);
     assert_eq!(OLDER_THAN[2].0, "6 months");
+}
+
+#[test]
+fn period_days_converts_units() {
+    assert_eq!(period_days(45, "days"), 45);
+    assert_eq!(period_days(3, "weeks"), 21);
+    assert_eq!(period_days(2, "months"), 60);
+    assert_eq!(period_days(1, "years"), 365);
 }

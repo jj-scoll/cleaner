@@ -549,6 +549,46 @@ fn review_select_older() {
     assert_eq!(m.borrow().selected_ids(&Filter::default()), ["trash:old"]);
 }
 
+/// "Select older than" › 8 weeks typed in (56 days) ticks the same rows.
+fn review_select_older_custom() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let ago = |id: &str, bytes: u64, days: i64, selected: bool| Entry {
+        last_active: Some(now - days * 86_400),
+        ..entry(id, "trash", bytes, selected)
+    };
+    let m = model(plan(vec![
+        ago("trash:old", 20 * MIB, 100, false),
+        ago("trash:young", 30 * MIB, 10, true),
+    ]));
+    let page = ReviewPage::new(m.clone(), None);
+    let _win = on_screen(&page);
+    let menu = all::<gtk::MenuButton>(page.page().upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Select older than"))
+        .expect("no Select older than menu");
+    let popover = menu.popover().expect("a popover");
+    let spin = all::<gtk::SpinButton>(popover.upcast_ref())
+        .into_iter()
+        .next()
+        .expect("a period spin button");
+    spin.set_value(8.0);
+    let unit = all::<gtk::DropDown>(popover.upcast_ref())
+        .into_iter()
+        .next()
+        .expect("a unit dropdown");
+    unit.set_selected(1);
+    let select = all::<gtk::Button>(popover.upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Select"))
+        .expect("a Select button");
+    select.emit_clicked();
+    assert_eq!(clean_label(&page), "Clean selected (20.0 MiB)");
+    assert_eq!(m.borrow().selected_ids(&Filter::default()), ["trash:old"]);
+}
+
 fn review_all_small_plan() {
     let page = ReviewPage::new(
         model(plan(vec![entry("trash:0", "trash", 10, false)])),
@@ -636,8 +676,10 @@ fn review_sort_picker_reorders_rows() {
     page.connect_sort(move |s| p.borrow_mut().push(s));
     assert_eq!(listed(&page), ["b big", "a small"], "largest first");
 
+    // Not the custom-period unit picker inside "Select older than".
     let picker = all::<gtk::DropDown>(page.page().upcast_ref())
-        .pop()
+        .into_iter()
+        .find(|d| d.ancestor(gtk::Popover::static_type()).is_none())
         .expect("a sort picker");
     picker.set_selected(1);
     assert_eq!(m.borrow().sort(), Sort::Name);
@@ -1187,6 +1229,7 @@ fn main() {
         ("review_store_rows_stay_open", review_store_rows_stay_open),
         ("review_chips_wrap", review_chips_wrap),
         ("review_select_older", review_select_older),
+        ("review_select_older_custom", review_select_older_custom),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

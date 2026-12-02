@@ -16,7 +16,8 @@ entry here before tagging.
   screen are built.
 - A "Select older than" menu ticks exactly the shown items last touched
   30 days, 90 days, 6 months or a year ago or more, and unticks the rest
-  shown. Items with no known age are never ticked by it.
+  shown. Items with no known age are never ticked by it. A custom period
+  (days, weeks, months or years) can be typed in as well.
 - Category buttons show each category's size instead of its item count,
   and wrap onto more lines instead of running off the edge.
 - The Age sort places worktrees by their last change, in the terminal view
