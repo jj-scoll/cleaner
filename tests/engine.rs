@@ -321,6 +321,31 @@ fn build_plan_reports_bytes_found_so_far() {
     assert_eq!(events.last().unwrap().found, total, "{events:?}");
 }
 
+/// Large-and-old rows are on offer only by hand and overlap other entries
+/// (they claim no inodes), so `found` leaves them out.
+#[test]
+fn found_leaves_out_large_old_rows() {
+    use cleaner::fsutil::usage::build;
+    let (tmp, mut ctx) = fixture();
+    let old = tmp.path().join("old");
+    mkfile(&old.join("blob"), 128 * 1024);
+    set_age(&old.join("blob"), 100);
+    set_age(&old, 100);
+    ctx.usage = Some(build(&[tmp.path().to_path_buf()], &[], 16384, ctx.now));
+    ctx.config.idle_folders.min_bytes = 65536;
+    let cats = registry(&ctx.config);
+    let mut events: Vec<Progress> = Vec::new();
+    let plan = build_plan_with(&ctx, &cats, &mut |p| events.push(p)).unwrap();
+    assert!(plan.entries.iter().any(|e| e.category == "idle_folders"));
+    let offered: u64 = plan
+        .entries
+        .iter()
+        .filter(|e| e.category != "idle_folders")
+        .map(|e| e.bytes)
+        .sum();
+    assert_eq!(events.last().unwrap().found, offered, "{events:?}");
+}
+
 #[test]
 fn apply_plan_reports_progress() {
     let (_tmp, ctx) = fixture();
@@ -705,34 +730,71 @@ fn plan_and_save_reports_index_progress_first() {
     assert_eq!(reuse.len(), cats + 1, "{reuse:?}");
 }
 
-#[test]
-fn rows_are_report_only_and_cannot_apply() {
+/// `~/old` with a 128 KiB blob, aged 100 days (plus whatever `extra` adds
+/// first), indexed so large-and-old lists it; the plan and its `~/old` row.
+fn large_old_plan(extra: impl FnOnce(&Path)) -> (TempDir, Ctx, Plan, String) {
     use cleaner::fsutil::usage::build;
     let (tmp, mut ctx) = fixture();
     let old = tmp.path().join("old");
     mkfile(&old.join("blob"), 128 * 1024);
+    extra(&old);
     set_age(&old.join("blob"), 100);
     set_age(&old, 100);
     // The real index drops nodes under 50 MiB; a small min_node keeps the fixture tiny.
     ctx.usage = Some(build(&[tmp.path().to_path_buf()], &[], 16384, ctx.now));
     ctx.config.idle_folders.min_bytes = 65536;
-
     let plan = plan_for(&ctx);
     let row = plan
-        .report_only
+        .entries
         .iter()
         .find(|e| e.category == "idle_folders" && e.title == "~/old")
-        .unwrap();
-    assert!(!row.selected);
-    assert!(plan.entries.iter().all(|e| e.category != "idle_folders"));
+        .unwrap_or_else(|| panic!("no ~/old entry: {:#?}", plan.report_only));
+    assert!(!row.selected, "large-and-old is never pre-selected");
+    let id = row.id.clone();
+    (tmp, ctx, plan, id)
+}
 
-    let res = apply_plan(
+#[test]
+fn large_old_row_deletes_when_ticked() {
+    let (tmp, ctx, plan, id) = large_old_plan(|_| {});
+    let report = apply_plan(
         &ctx,
         &registry(&ctx.config),
         &plan,
-        std::slice::from_ref(&row.id),
+        std::slice::from_ref(&id),
+    )
+    .unwrap();
+    assert!(
+        matches!(outcome(&report, &id), Outcome::Deleted { .. }),
+        "{:?}",
+        report.results
     );
-    let err = res.err().expect("apply must refuse a report-only id");
-    assert!(err.to_string().contains("unknown entry id"), "{err:#}");
-    assert!(old.exists());
+    assert!(!tmp.path().join("old").exists());
+}
+
+/// A repo anywhere inside may hold unpushed work; only `.git` at the top is
+/// seen at scan time, so apply looks inside.
+#[test]
+fn large_old_row_with_nested_repo_is_refused() {
+    let (tmp, ctx, plan, id) = large_old_plan(|old| {
+        mkfile(&old.join("projects/app/.git/HEAD"), 10);
+        for d in ["projects/app/.git", "projects/app", "projects"] {
+            set_age(&old.join(d), 100);
+        }
+        set_age(&old.join("projects/app/.git/HEAD"), 100);
+    });
+    let report = apply_plan(
+        &ctx,
+        &registry(&ctx.config),
+        &plan,
+        std::slice::from_ref(&id),
+    )
+    .unwrap();
+    match outcome(&report, &id) {
+        Outcome::Skipped { reason } => {
+            assert!(reason.contains("contains a git repository"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(tmp.path().join("old/blob").exists());
 }

@@ -1,17 +1,19 @@
-//! Report-only: large and old files and folders (spec §5.2i), read from the
-//! disk index. Never selected, never proposed for deletion; shown so the user
-//! can judge them. Does no walk of its own.
+//! Large and old files and folders (spec §5.2i), read from the disk index.
+//! Nothing here can be rebuilt, so rows are never pre-selected and bulk
+//! selection passes them by (`view::review`): each is ticked by hand. A
+//! repo (`.git` at its top) stays report-only, and apply refuses any item
+//! with a repo anywhere inside. The scan does no walk of its own.
 
 use std::path::Path;
 
-use crate::category::{Category, ScanCtx, ScanOutput};
+use crate::category::{Category, Outcome, ScanCtx, ScanOutput, apply_default};
 use crate::config::IdleCfg;
 use crate::fmt::plural;
 use crate::fsutil::measure::InodeSet;
 use crate::fsutil::usage::Node;
 use crate::plan::{Entry, EntryKind, Skip, Target, fingerprint};
 
-const ID: &str = "idle_folders";
+pub const ID: &str = "idle_folders";
 const LABEL: &str = "Large and old";
 /// An index older than this is called out on every row.
 const STALE_SECS: i64 = 36 * 3600;
@@ -60,10 +62,61 @@ impl Category for LargeOld {
                 v.node(&root.join(&c.name), c);
             }
         }
-        out.report_only
-            .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.title.cmp(&b.title)));
+        for rows in [&mut out.entries, &mut out.report_only] {
+            rows.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.title.cmp(&b.title)));
+        }
         Ok(out)
     }
+
+    /// The default delete (fingerprint, symlink, protection and git-tracked
+    /// checks), unless a repo sits anywhere inside: it may hold unpushed work.
+    fn apply(&self, entry: &Entry, ctx: &ScanCtx) -> Outcome {
+        if let EntryKind::Item { targets } = &entry.kind {
+            for t in targets {
+                match find_repo(&t.path) {
+                    Ok(None) => {}
+                    Ok(Some(repo)) => {
+                        return Outcome::Skipped {
+                            reason: format!(
+                                "contains a git repository ({}); delete it yourself",
+                                repo.display()
+                            ),
+                        };
+                    }
+                    Err(e) => {
+                        return Outcome::Skipped {
+                            reason: format!("cannot look inside for git repositories: {e}"),
+                        };
+                    }
+                }
+            }
+        }
+        apply_default(entry, ctx)
+    }
+}
+
+/// The first directory under `root` (itself included) that has a `.git`,
+/// found without following symlinks. A missing `root` has none.
+fn find_repo(root: &Path) -> std::io::Result<Option<std::path::PathBuf>> {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => continue,
+            Err(e) => return Err(e),
+        };
+        for e in entries {
+            let e = e?;
+            if e.file_name() == ".git" {
+                return Ok(Some(dir));
+            }
+            if e.file_type()?.is_dir() {
+                stack.push(e.path());
+            }
+        }
+    }
+    Ok(None)
 }
 
 struct Visit<'a, 'c> {
@@ -101,7 +154,13 @@ impl Visit<'_, '_> {
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
-        self.out.report_only.push(Entry {
+        let repo = path.join(".git").symlink_metadata().is_ok();
+        let rows = if repo {
+            &mut self.out.report_only
+        } else {
+            &mut self.out.entries
+        };
+        rows.push(Entry {
             id: String::new(),
             category: ID.into(),
             title: crate::paths::tilde(path, self.ctx.home),

@@ -322,6 +322,12 @@ fn lookup<'a>(plan: &'a Plan, q: &Query, home: &Path) -> Option<Hit<'a>> {
 
 /// Why a planned entry is not pre-selected.
 fn not_preselected(entry: &Entry, path: &Path, ctx: &ScanCtx) -> String {
+    if entry.hand_picked_only() {
+        return format!(
+            "{}; large and old items are only ever ticked by hand",
+            entry.reason
+        );
+    }
     let from_rule = match (&entry.kind, entry.category.as_str()) {
         (EntryKind::Item { .. }, "artifacts") => {
             crate::category::artifacts::not_preselected(path, ctx)
@@ -356,7 +362,12 @@ fn rule_for(entry: &Entry, report_only: bool, ctx: &ScanCtx) -> String {
         }
         (EntryKind::Item { .. }, "caches") => format!("keep-newest dir: {}", entry.reason),
         (EntryKind::Item { .. }, "idle_folders") => format!(
-            "large and old (report only): at least {}, untouched for {}+ days",
+            "large and old ({}): at least {}, untouched for {}+ days",
+            if report_only {
+                "report only: a git repository"
+            } else {
+                "tick by hand"
+            },
             crate::fmt::human_bytes(cfg.idle_folders.min_bytes),
             cfg.idle_folders.idle_days
         ),

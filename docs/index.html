@@ -355,9 +355,9 @@ footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 1.5rem; margi
             <label><input type="checkbox"><span class="what"><span class="cat">Docker</span><span class="tag">permanent</span><span class="why">unused images and volumes, not pre-selected</span></span></label>
             <span class="size">2.4 GiB</span><span class="result" aria-live="polite"></span>
           </li>
-          <li class="row report">
-            <label><input type="checkbox" disabled aria-describedby="report-why"><span class="what"><span class="cat">Large and old</span><span class="why" id="report-why">2 folders over 1 GiB, untouched for 90 days. Report only: never deleted from here.</span></span></label>
-            <span class="size">6.8 GiB</span>
+          <li class="row" data-bytes="7301444403">
+            <label><input type="checkbox"><span class="what"><span class="cat">Large and old</span><span class="why">2 folders over 1 GiB, untouched for 90 days. Never pre-selected: tick each one by hand</span></span></label>
+            <span class="size">6.8 GiB</span><span class="result" aria-live="polite"></span>
           </li>
         </ul>
         <div class="plan-foot">
@@ -375,7 +375,7 @@ footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 1.5rem; margi
       <li><b>Never runs as root.</b><span>It refuses to start with euid 0, and never offers a file you couldn't delete yourself.</span></li>
       <li><b>Stays out of protected paths.</b><span><code>.git</code>, <code>vendored/</code>, AI-tool state like <code>~/.claude</code>, and anything you add to <code>protect</code>.</span></li>
       <li><b>Reports honest numbers.</b><span>Hardlinks count once. "Freed" is measured with <code>statvfs</code> before and after, not estimated.</span></li>
-      <li><b>Read-only views stay read-only.</b><span>The disk map, the large-and-old report and the low-space check have no path to deletion.</span></li>
+      <li><b>Read-only views stay read-only.</b><span>The disk map and the low-space check have no path to deletion.</span></li>
     </ul>
 
     <div class="honest">
@@ -395,7 +395,6 @@ footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 1.5rem; margi
       <li><span class="box on" aria-hidden="true"></span>Pre-selected</li>
       <li><span class="box rule" aria-hidden="true"></span>Pre-selected when its rule matches</li>
       <li><span class="box" aria-hidden="true"></span>Never pre-selected</li>
-      <li><span class="box report" aria-hidden="true"></span>Report only</li>
     </ul>
     <dl class="finds">
       <div><dt><span class="box rule" role="img" aria-label="Pre-selected when its rule matches"></span><span>Project artifacts</span></dt><dd><code>target/</code>, <code>node_modules/</code>, <code>.venv/</code>, <code>.terraform/</code>, <code>build/</code>, <code>zig-out/</code> and more, across 14 ecosystems from Rust and Node to Zig and Godot. Each counts only next to its project marker.</dd><dd class="when">Project untouched for 30 days, or a finished worktree</dd></div>
@@ -407,7 +406,7 @@ footer ul { list-style: none; display: flex; flex-wrap: wrap; gap: 1.5rem; margi
       <div><dt><span class="box rule" role="img" aria-label="Pre-selected when its rule matches"></span><span>Nix <span class="tag">permanent</span></span></dt><dd>Old profile generations (kept by count, never age), dangling <code>result</code> links, idle devbox roots, a store GC, and system generations via one <code>pkexec</code> prompt.</dd><dd class="when">Old generations and dangling links</dd></div>
       <div><dt><span class="box rule" role="img" aria-label="Pre-selected when its rule matches"></span><span>Folder rules</span></dt><dd>Age, size and glob rules over any folder, like <code>~/Downloads</code> files older than 90 days.</dd><dd class="when">Per rule</dd></div>
       <div><dt><span class="box on" role="img" aria-label="Pre-selected"></span><span>Trash</span></dt><dd>XDG Trash entries deleted more than 30 days ago, plus orphaned <code>.trashinfo</code> files.</dd><dd class="when">Yes</dd></div>
-      <div><dt><span class="box report" role="img" aria-label="Report only"></span><span>Large and old</span></dt><dd>Anything over 1 GiB untouched for 90 days, with a git badge such as "unpushed commits".</dd><dd class="when">Report only. It can never be deleted from here.</dd></div>
+      <div><dt><span class="box" role="img" aria-label="Never pre-selected"></span><span>Large and old</span></dt><dd>Anything over 1 GiB untouched for 90 days, with a git badge such as "unpushed commits". Select all passes them by, and git repositories stay report only.</dd><dd class="when">Never. Tick each one by hand</dd></div>
     </dl>
   </div>
 </section>

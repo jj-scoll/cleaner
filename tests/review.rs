@@ -1158,6 +1158,27 @@ fn chips_show_sizes() {
     assert_eq!(label("docker"), "Docker");
 }
 
+/// "All" leaves large-and-old out (it overlaps other entries); its own chip
+/// still shows its size.
+#[test]
+fn all_chip_leaves_out_large_old() {
+    let m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 10 * MIB, true),
+            entry("idle_folders:0", "idle_folders", 500 * MIB, false),
+        ],
+        vec![],
+        vec![],
+    ));
+    let chips = m.chips();
+    assert_eq!(chips[0].label, "All · 10.0 MiB");
+    let idle = chips
+        .iter()
+        .find(|c| c.category.as_deref() == Some("idle_folders"))
+        .unwrap();
+    assert_eq!(idle.label, "Large and old · 500.0 MiB");
+}
+
 #[test]
 fn select_shown_skips_closed_tail() {
     let mut m = ReviewModel::new(plan(
@@ -1185,6 +1206,90 @@ fn select_shown_skips_closed_tail() {
         ids(&["trash:0", "trash:1", "caches:0"])
     );
     assert!(!m.all_shown_selected(&search("nothing matches"), true));
+}
+
+/// Large-and-old rows can't be rebuilt: only a tick of their own selects
+/// them. Select all leaves them, and ignores them when it decides between
+/// "Select all" and "Deselect all"; deselecting all clears them too.
+#[test]
+fn select_all_leaves_large_old_rows() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 20 * MIB, false),
+            entry("idle_folders:0", "idle_folders", 20 * MIB, false),
+        ],
+        vec![],
+        vec![],
+    ));
+    let f = Filter::default();
+    m.set_shown(&f, true, true);
+    assert_eq!(m.selected_ids(&f), ids(&["trash:0"]));
+    assert!(
+        m.all_shown_selected(&f, true),
+        "the button offers Deselect all"
+    );
+
+    m.set("idle_folders:0", true);
+    assert_eq!(m.selected_ids(&f), ids(&["trash:0", "idle_folders:0"]));
+    m.set_shown(&f, true, false);
+    assert!(m.selected_ids(&f).is_empty());
+
+    // Only large-and-old on screen: nothing for Select all to do.
+    let only = Filter::category("idle_folders");
+    assert!(!m.all_shown_selected(&only, true));
+    m.set_shown(&only, true, true);
+    m.set_category("idle_folders", true);
+    assert!(m.selected_ids(&f).is_empty());
+}
+
+#[test]
+fn select_older_leaves_large_old_rows() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            touched_ago("idle_folders:0", "idle_folders", 20 * MIB, Some(400), false),
+            touched_ago("idle_folders:1", "idle_folders", 20 * MIB, None, false),
+        ],
+        vec![],
+        vec![],
+    ));
+    m.set("idle_folders:1", true);
+    m.select_older(&Filter::default(), 30, NOW);
+    assert!(
+        !m.is_selected("idle_folders:0"),
+        "old, but never bulk-ticked"
+    );
+    assert!(m.is_selected("idle_folders:1"), "a hand tick is kept");
+}
+
+#[test]
+fn confirm_names_large_old_rows() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            entry("trash:0", "trash", 1024, true),
+            Entry {
+                title: "~/old-vm".into(),
+                ..entry("idle_folders:0", "idle_folders", 1024, false)
+            },
+            Entry {
+                title: "~/dump.bin".into(),
+                ..entry("idle_folders:1", "idle_folders", 1024, false)
+            },
+        ],
+        vec![],
+        vec![],
+    ));
+    let c = m.confirm(&Filter::default());
+    assert!(!c.body.contains("cleaner can't rebuild"), "{}", c.body);
+    m.set("idle_folders:0", true);
+    m.set("idle_folders:1", true);
+    let c = m.confirm(&Filter::default());
+    assert!(
+        c.body.contains(
+            "Includes 2 large and old items cleaner can't rebuild: ~/old-vm, ~/dump.bin."
+        ),
+        "{}",
+        c.body
+    );
 }
 
 const DAY: i64 = 86_400;
