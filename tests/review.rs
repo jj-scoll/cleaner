@@ -733,6 +733,46 @@ fn project_row_heading_is_repo_name() {
     }
 }
 
+/// A CACHEDIR.TAG row inside a git repo is headed by the repo, then its
+/// path in it; outside one, `parent/name`.
+#[test]
+fn cachedir_row_heading_in_repo() {
+    let h = tempfile::TempDir::new().unwrap();
+    let home = h.path();
+    std::fs::create_dir_all(home.join("ask/.git")).unwrap();
+    let dirs = [
+        (
+            "~/ask/agent-reports/.ruff_cache",
+            "ask · agent-reports/.ruff_cache",
+        ),
+        ("~/ask/.ruff_cache", "ask · .ruff_cache"),
+        ("~/.cache/fontconfig", ".cache/fontconfig"),
+    ];
+    let entries = dirs
+        .iter()
+        .enumerate()
+        .map(|(i, (title, _))| {
+            let path = home.join(&title[2..]);
+            at(
+                &format!("artifacts:{i}"),
+                title,
+                10,
+                &[path.to_str().unwrap()],
+            )
+        })
+        .collect();
+    let mut m = ReviewModel::new(plan(entries, vec![], vec![]));
+    m.set_home(home.into());
+    let rows = &m.groups(None)[0].rows;
+    for (i, (title, want)) in dirs.iter().enumerate() {
+        let r = rows
+            .iter()
+            .find(|r| r.id == format!("artifacts:{i}"))
+            .unwrap();
+        assert_eq!(r.heading, *want, "heading for {title}");
+    }
+}
+
 /// A worktree row is headed `repo · folder`; an orphan by its folder name.
 #[test]
 fn worktree_row_heading_is_repo_and_folder() {

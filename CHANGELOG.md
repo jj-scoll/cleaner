@@ -24,7 +24,8 @@ entry here before tagging.
   name, then the project's path in it (`frank · ui/portal`; in a linked
   worktree, the worktree folder), or by the folder name outside a repo,
   with its path shown once below, followed by how many artifact folders it
-  holds. CACHEDIR.TAG folders are titled `parent/name`. Worktree rows are
+  holds. CACHEDIR.TAG folders are titled the same way inside a repo
+  (`ask · agent-reports/.ruff_cache`), else `parent/name`. Worktree rows are
   titled `repo · folder` instead of their full path.
 - The window's Clean confirmation lists the five biggest ticked items,
   with their sizes, and how many more there are.

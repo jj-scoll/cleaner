@@ -359,6 +359,7 @@ impl App {
             return;
         };
         let mut model = ReviewModel::new(plan.clone());
+        model.set_home(self.paths.home.clone());
         let ids = model.selected_ids(&Filter::default());
         if ids.is_empty() {
             return;

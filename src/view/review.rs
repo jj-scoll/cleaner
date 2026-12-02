@@ -16,8 +16,8 @@ pub struct Row {
     pub title: String,
     /// The GUI's title: `title`, except that a project-artifacts row shows its
     /// repo and its path in it, or outside a repo its folder name (its path
-    /// goes in `path`), a CACHEDIR.TAG row `parent/name` and a worktree row
-    /// `repo · folder`.
+    /// goes in `path`), a CACHEDIR.TAG row its repo and path in it, or else
+    /// `parent/name`, and a worktree row `repo · folder`.
     pub heading: String,
     pub bytes: u64,
     pub reason: String,
@@ -283,7 +283,7 @@ fn artifact_dir(e: &Entry, home: Option<&Path>) -> Option<PathBuf> {
     })
 }
 
-/// The heading of project folder `dir` inside a git repo: the repo's folder
+/// The heading of artifacts folder `dir` inside a git repo: the repo's folder
 /// name, then `dir`'s path in it; in a linked worktree, its main repo's name,
 /// then the worktree's folder and the rest. `None` outside a repo. Looks
 /// below `home` (never at it) for folders in it, else below `/`.
@@ -341,13 +341,14 @@ fn row_in(
     };
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     let (heading, path) = match artifact_dir(e, home) {
-        // A CACHEDIR.TAG row: the folder itself.
+        // A CACHEDIR.TAG row: the folder itself, by its repo or `parent/name`.
         Some(dir) if paths == [dir.as_path()] => {
             let parent = dir.parent().and_then(name);
-            let heading = match (parent, name(&dir)) {
-                (Some(p), Some(n)) => format!("{p}/{n}"),
-                (None, Some(n)) => n,
-                (_, None) => e.title.clone(),
+            let heading = match (repos.get(&dir), parent, name(&dir)) {
+                (Some(h), _, _) => h.clone(),
+                (None, Some(p), Some(n)) => format!("{p}/{n}"),
+                (None, None, Some(n)) => n,
+                (None, _, None) => e.title.clone(),
             };
             (heading, path)
         }
@@ -489,16 +490,15 @@ impl ReviewModel {
         row_in(e, selected, home, &self.repos, self.hold.as_ref())
     }
 
-    /// Shows and searches paths under `~` from now on, and heads projects
-    /// inside a git repo by the repo.
+    /// Shows and searches paths under `~` from now on, and heads project and
+    /// CACHEDIR.TAG rows inside a git repo by the repo.
     pub fn set_home(&mut self, home: PathBuf) {
         let plan = &self.plan;
         self.repos = (plan.entries.iter().chain(&plan.report_only))
             .filter_map(|e| {
                 let dir = artifact_dir(e, Some(&home))?;
-                // CACHEDIR.TAG rows keep `parent/name`.
-                (entry_paths(e) != [dir.as_path()]).then_some(())?;
-                Some((dir.clone(), repo_heading(&dir, &home)?))
+                let heading = repo_heading(&dir, &home)?;
+                Some((dir, heading))
             })
             .collect();
         self.home = Some(home);

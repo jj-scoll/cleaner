@@ -1248,6 +1248,34 @@ fn window_uses_app_icon() {
     assert_eq!(app.icon_name().as_deref(), Some(cleaner::APP_ID));
 }
 
+/// The Clean all confirmation titles projects like the review page: by repo.
+fn clean_all_lists_repo_titles() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = cleaner::paths::Paths::for_home(home.path());
+    std::fs::create_dir_all(home.path().join("ask/.git")).unwrap();
+    let target = cleaner::plan::Target {
+        path: home.path().join("ask/web/node_modules"),
+        fp: cleaner::plan::Fingerprint {
+            dev: 1,
+            ino: 1,
+            newest_mtime: 0,
+        },
+    };
+    plan(vec![Entry {
+        title: "ask/web".into(),
+        kind: EntryKind::Item {
+            targets: vec![target],
+        },
+        ..entry("artifacts:0", "artifacts", 20 * MIB, true)
+    }])
+    .save(&paths.plans_dir)
+    .unwrap();
+    let app = TestApp::new(paths);
+    app.clean_all();
+    let dialog = app.dialog().expect("a confirmation");
+    assert_has(&texts(&dialog), "ask · web");
+}
+
 fn main() {
     let display = ["WAYLAND_DISPLAY", "DISPLAY"]
         .iter()
@@ -1360,6 +1388,7 @@ fn main() {
             usage_drill_pushes_distinct_pages,
         ),
         ("window_uses_app_icon", window_uses_app_icon),
+        ("clean_all_lists_repo_titles", clean_all_lists_repo_titles),
     ];
     for (name, check) in checks {
         check();
