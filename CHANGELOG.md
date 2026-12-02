@@ -14,7 +14,8 @@ entry here before tagging.
   acts only on the ticked items they show. "Select all shown" replaces the
   per-category select-all. Long plans scroll smoothly: only the rows on
   screen are built.
-- The Age sort places worktrees by their last change instead of last.
+- The Age sort places worktrees by their last change, in the terminal view
+  too, instead of putting them all at the end.
 
 ## v0.3.3 - 2026-12-01
 

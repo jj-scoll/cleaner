@@ -306,8 +306,10 @@ fn fill(i: &Rc<Inner>) {
         nodes.push(Node::NotOffered(ranked.not_offered, ranked.skipped));
     }
     let objs: Vec<glib::BoxedAnyObject> = nodes.into_iter().map(obj).collect();
-    // Rebuilding collapses everything; an open tail opens again.
+    // Rebuilding collapses everything; an open tail and open store rows
+    // open again.
     let tail_was_open = i.tail_open();
+    let open_stores = open_store_ids(&i.tree);
     i.root.splice(0, i.root.n_items(), &objs);
     let tail = tail_at.and_then(|at| i.tree.child_row(at as u32));
     if let Some(row) = &tail {
@@ -322,6 +324,28 @@ fn fill(i: &Rc<Inner>) {
     if let Some(row) = tail.filter(|_| tail_was_open) {
         row.set_expanded(true);
     }
+    // Expanding inserts children below, so walk the live length.
+    let mut at = 0;
+    while let Some(row) = i.tree.item(at).and_downcast::<gtk::TreeListRow>() {
+        if let Some(Node::Entry(r, Some(_))) = node_of(&row)
+            && open_stores.contains(&r.id)
+        {
+            row.set_expanded(true);
+        }
+        at += 1;
+    }
+}
+
+/// The ids of the store rows open in `tree`.
+fn open_store_ids(tree: &gtk::TreeListModel) -> HashSet<String> {
+    (0..tree.n_items())
+        .filter_map(|at| tree.item(at).and_downcast::<gtk::TreeListRow>())
+        .filter(|row| row.is_expanded())
+        .filter_map(|row| match node_of(&row) {
+            Some(Node::Entry(r, Some(_))) => Some(r.id),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The children of a list item: the tail's small rows, the not-offered

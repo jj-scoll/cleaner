@@ -404,6 +404,65 @@ fn review_lists_ranked_rows() {
     assert_eq!(listed(&page), ["<tail>", "small"], "tail stays open");
 }
 
+/// Open store rows, in the ranked list and in the tail, stay open when a
+/// search or a chip rebuilds the list.
+fn review_store_rows_stay_open() {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = |id: &str, title: &str, bytes: u64| Entry {
+        title: title.into(),
+        kind: EntryKind::StoreRule {
+            rule: StoreRule {
+                root: tmp.path().to_path_buf(),
+                max_age_days: 30,
+                unit: Unit::Depth(1),
+                glob: None,
+                min_bytes: None,
+            },
+        },
+        ..entry(id, "caches", bytes, true)
+    };
+    let p = plan(vec![
+        store("caches:0", "~/.cache/big", 20 * MIB),
+        store("caches:1", "~/.cache/small", MIB),
+        entry("trash:0", "trash", 30 * MIB, true),
+    ]);
+    let page = ReviewPage::new(model(p), None);
+    let _win = on_screen(&page);
+    let titled =
+        |t: &'static str| move |n: &ListNode| matches!(n, ListNode::Entry(r, _) if r.title == t);
+    row_where(&page, titled("~/.cache/big")).set_expanded(true);
+    row_where(&page, |n| matches!(n, ListNode::Tail(_))).set_expanded(true);
+    row_where(&page, titled("~/.cache/small")).set_expanded(true);
+    pump(100);
+    let open = |page: &ReviewPage| {
+        ["~/.cache/big", "~/.cache/small"].map(|t| row_where(page, titled(t)).is_expanded())
+    };
+    assert_eq!(open(&page), [true, true]);
+
+    let search = all::<gtk::SearchEntry>(page.page().upcast_ref())
+        .into_iter()
+        .next()
+        .expect("a search entry");
+    search.set_text("cache");
+    pump(400);
+    assert_eq!(
+        open(&page),
+        [true, true],
+        "after search: {:#?}",
+        listed(&page)
+    );
+    search.set_text("");
+    pump(400);
+    chip(&page, "Tool caches 2").set_active(true);
+    pump(100);
+    assert_eq!(
+        open(&page),
+        [true, true],
+        "after chip: {:#?}",
+        listed(&page)
+    );
+}
+
 fn review_all_small_plan() {
     let page = ReviewPage::new(
         model(plan(vec![entry("trash:0", "trash", 10, false)])),
@@ -1039,6 +1098,7 @@ fn main() {
             review_store_children_under_tilde,
         ),
         ("review_lists_ranked_rows", review_lists_ranked_rows),
+        ("review_store_rows_stay_open", review_store_rows_stay_open),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (
