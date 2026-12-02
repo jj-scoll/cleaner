@@ -117,10 +117,16 @@ pub struct ReviewPage {
     inner: Rc<Inner>,
 }
 
-/// The confirmation dialog for `c`: `Cancel` and a destructive button named
-/// by the heading's verb, `Delete` or (holding) `Clean` (response id "delete").
-pub(crate) fn confirm_dialog(c: &Confirm) -> adw::AlertDialog {
-    let d = adw::AlertDialog::new(Some(&c.heading), Some(&c.body));
+/// The confirmation dialog for `c`: its text, the biggest items below it,
+/// then `Cancel` and a destructive button named by the heading's verb,
+/// `Delete` or (holding) `Clean` (response id "delete").
+pub fn confirm_dialog(c: &Confirm) -> adw::AlertDialog {
+    let body = if c.biggest.is_empty() {
+        c.body.clone()
+    } else {
+        format!("{}\n\n{}", c.body, c.biggest.join("\n"))
+    };
+    let d = adw::AlertDialog::new(Some(&c.heading), Some(&body));
     d.add_response("cancel", "Cancel");
     let verb = c.heading.split(' ').next().filter(|v| *v == "Clean");
     d.add_response("delete", verb.unwrap_or("Delete"));

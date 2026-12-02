@@ -152,6 +152,10 @@ fn confirm_copy() {
         Confirm {
             heading: "Delete 2 items?".into(),
             body: "2.0 KiB will be deleted now. This cannot be undone.".into(),
+            biggest: vec![
+                "1.0 KiB  title trash:0".into(),
+                "1.0 KiB  title trash:1".into()
+            ],
         }
     );
 
@@ -180,6 +184,46 @@ fn confirm_copy() {
         m.confirm(&Filter::category("trash")).heading,
         "Delete 1 item?"
     );
+}
+
+/// The confirmation lists the five biggest ticked items, biggest first, by
+/// the name the window shows, then how many more there are.
+#[test]
+fn confirm_lists_biggest_five() {
+    let mut entries: Vec<Entry> = (1..=7)
+        .map(|k| Entry {
+            title: format!("t{k}"),
+            ..entry(&format!("trash:{k}"), "trash", k * 1024, true)
+        })
+        .collect();
+    entries.push(entry("trash:big", "trash", 100 * 1024, false));
+    entries.push(store_entry("caches:0", 50 * 1024));
+    entries.push(at(
+        "artifacts:0",
+        "src/proj",
+        20 * 1024,
+        &["/home/x/src/proj/target"],
+    ));
+    let mut m = ReviewModel::new(plan(entries, vec![], vec![]));
+    m.set_home("/home/x".into());
+    assert_eq!(
+        m.confirm(&Filter::default()).biggest,
+        [
+            "~50.0 KiB  title caches:0",
+            "20.0 KiB  proj",
+            "7.0 KiB  t7",
+            "6.0 KiB  t6",
+            "5.0 KiB  t5",
+            "and 4 more",
+        ],
+        "unticked rows are left out; estimates get a ~"
+    );
+    // Holding on: the same list, under the held and deleted lines.
+    let fates = BTreeMap::from([("trash:7".to_string(), Fate::Held)]);
+    m.set_hold(Some(Preview { days: 7, fates }));
+    let c = m.confirm(&Filter::category("trash"));
+    assert_eq!(c.biggest[0], "7.0 KiB  t7");
+    assert_eq!(c.biggest.len(), 6);
 }
 
 #[test]

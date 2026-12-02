@@ -23,6 +23,8 @@ entry here before tagging.
 - Project artifact rows in the window are titled by the project's folder
   name, with its path shown once below, followed by how many artifact
   folders it holds. CACHEDIR.TAG folders are titled `parent/name`.
+- The window's Clean confirmation lists the five biggest ticked items,
+  with their sizes, and how many more there are.
 - The Age sort places worktrees by their last change, in the terminal view
   too, instead of putting them all at the end.
 - The GUI now needs libadwaita 1.7 or newer (was 1.6): Debian 13,

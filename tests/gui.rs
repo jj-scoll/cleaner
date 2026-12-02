@@ -10,7 +10,7 @@ use cleaner::fsutil::usage::{Node, Tree, UsageIndex};
 use cleaner::gui::block_close_while;
 use cleaner::gui::dashboard::DashboardPage;
 use cleaner::gui::history::HistoryPage;
-use cleaner::gui::review::{Node as ListNode, ReviewPage, node_of};
+use cleaner::gui::review::{Node as ListNode, ReviewPage, confirm_dialog, node_of};
 use cleaner::gui::settings::SettingsPage;
 use cleaner::gui::testing::{TestApp, texts};
 use cleaner::gui::usage::UsagePage;
@@ -614,6 +614,25 @@ fn review_project_row_heading() {
     assert_has(&t, "frank");
     assert_has(&t, "/storage/w/frank · 1 folder · because");
     assert!(!has(&t, "/storage/w/frank"), "the path shows once: {t:#?}");
+}
+
+/// The Clean confirmation lists the biggest ticked items under its text.
+fn review_confirm_lists_biggest() {
+    let m = model(plan(vec![
+        Entry {
+            title: "big".into(),
+            ..entry("trash:0", "trash", 30 * MIB, true)
+        },
+        Entry {
+            title: "small".into(),
+            ..entry("trash:1", "trash", 20 * MIB, true)
+        },
+    ]));
+    let d = confirm_dialog(&m.borrow().confirm(&Filter::default()));
+    assert_eq!(
+        d.body(),
+        "50.0 MiB will be deleted now. This cannot be undone.\n\n30.0 MiB  big\n20.0 MiB  small"
+    );
 }
 
 fn review_all_small_plan() {
@@ -1258,6 +1277,7 @@ fn main() {
         ("review_select_older", review_select_older),
         ("review_select_older_custom", review_select_older_custom),
         ("review_project_row_heading", review_project_row_heading),
+        ("review_confirm_lists_biggest", review_confirm_lists_biggest),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

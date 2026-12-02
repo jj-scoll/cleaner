@@ -126,6 +126,9 @@ pub struct Chip {
 pub struct Confirm {
     pub heading: String,
     pub body: String,
+    /// The window's list under `body`: the five biggest chosen entries as
+    /// "size  name", biggest first, then "and N more" when there are others.
+    pub biggest: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -702,7 +705,29 @@ impl ReviewModel {
         Confirm {
             heading: format!("Delete {}?", plural(n, "item")),
             body,
+            biggest: self.biggest(filter),
         }
+    }
+
+    /// `Confirm::biggest` for the current selection.
+    fn biggest(&self, filter: &Filter) -> Vec<String> {
+        const SHOWN: usize = 5;
+        let mut chosen: Vec<&Entry> = self.chosen(filter).collect();
+        // Stable: equal sizes keep plan order.
+        chosen.sort_by_key(|e| std::cmp::Reverse(e.bytes));
+        let mut out: Vec<String> = chosen
+            .iter()
+            .take(SHOWN)
+            .map(|e| {
+                let r = self.row(e, true);
+                let tilde = if r.estimate { "~" } else { "" };
+                format!("{tilde}{}  {}", human_bytes(r.bytes), r.heading)
+            })
+            .collect();
+        if chosen.len() > SHOWN {
+            out.push(format!("and {} more", chosen.len() - SHOWN));
+        }
+        out
     }
 
     /// The confirmation while holding is on: which entries are held, which
@@ -760,6 +785,7 @@ impl ReviewModel {
         Confirm {
             heading: format!("Clean {}?", plural(n, "item")),
             body,
+            biggest: self.biggest(filter),
         }
     }
 
