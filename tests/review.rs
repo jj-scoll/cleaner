@@ -509,7 +509,12 @@ fn search_matches_path_under_tilde() {
         m.selected_ids(&search("~/SRC/proj/.venv")),
         ids(&["artifacts:0"])
     );
-    assert!(m.selected_ids(&search("/home/x")).is_empty());
+    // Pasted from a terminal: the absolute form matches too.
+    assert_eq!(
+        m.selected_ids(&search("/home/x/src/proj/.venv")),
+        ids(&["artifacts:0"])
+    );
+    assert!(m.selected_ids(&search("/home/y")).is_empty());
 }
 
 #[test]

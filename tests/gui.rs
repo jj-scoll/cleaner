@@ -394,6 +394,14 @@ fn review_lists_ranked_rows() {
         &texts(&page.page()),
         "1 small item under 10.0 MiB · 1.0 KiB",
     );
+    // Searching keeps the tail open.
+    let search = all::<gtk::SearchEntry>(page.page().upcast_ref())
+        .into_iter()
+        .next()
+        .expect("a search entry");
+    search.set_text("small");
+    pump(400);
+    assert_eq!(listed(&page), ["<tail>", "small"], "tail stays open");
 }
 
 fn review_all_small_plan() {
@@ -1005,6 +1013,9 @@ fn main() {
         println!("gui smoke: skipped (no display)");
         return;
     }
+    // Under xvfb-run, use its X display: with a Wayland session in the
+    // environment GTK would pick it and open every test window on screen.
+    unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     gtk::init().expect("gtk init");
     adw::init().expect("adw init");
     let checks: &[(&str, fn())] = &[

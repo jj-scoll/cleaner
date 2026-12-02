@@ -363,9 +363,9 @@ impl ReviewModel {
         let needle = f.search.to_lowercase();
         e.title.to_lowercase().contains(&needle)
             || entry_paths(e).into_iter().any(|p| {
-                shown_path(p, self.home.as_deref())
-                    .to_lowercase()
-                    .contains(&needle)
+                // The `~` form as shown, or the absolute one pasted from a terminal.
+                let found = |s: String| s.to_lowercase().contains(&needle);
+                found(shown_path(p, self.home.as_deref())) || found(p.display().to_string())
             })
     }
 

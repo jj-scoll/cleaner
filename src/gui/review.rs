@@ -58,7 +58,16 @@ pub fn node_of(row: &gtk::TreeListRow) -> Option<Node> {
 
 /// A store rule's loaded matches, by entry id; rows re-expanded later
 /// reuse them.
-type Matches = Rc<RefCell<HashMap<String, Vec<Node>>>>;
+type Matches = Rc<RefCell<Loads>>;
+
+#[derive(Default)]
+struct Loads {
+    done: HashMap<String, Vec<Node>>,
+    /// "Loading…" child lists by entry id, filled when the load finishes:
+    /// the row that started it may be gone by then (scrolled away) while
+    /// its still-expanded node keeps the list.
+    waiting: HashMap<String, Vec<glib::WeakRef<gio::ListStore>>>,
+}
 
 /// The widgets of one row slot, reused for whatever row it is bound to.
 struct Slot {
@@ -297,6 +306,8 @@ fn fill(i: &Rc<Inner>) {
         nodes.push(Node::NotOffered(ranked.not_offered, ranked.skipped));
     }
     let objs: Vec<glib::BoxedAnyObject> = nodes.into_iter().map(obj).collect();
+    // Rebuilding collapses everything; an open tail opens again.
+    let tail_was_open = i.tail_open();
     i.root.splice(0, i.root.n_items(), &objs);
     let tail = tail_at.and_then(|at| i.tree.child_row(at as u32));
     if let Some(row) = &tail {
@@ -307,7 +318,10 @@ fn fill(i: &Rc<Inner>) {
             }
         });
     }
-    *i.tail.borrow_mut() = tail;
+    *i.tail.borrow_mut() = tail.clone();
+    if let Some(row) = tail.filter(|_| tail_was_open) {
+        row.set_expanded(true);
+    }
 }
 
 /// The children of a list item: the tail's small rows, the not-offered
@@ -322,10 +336,21 @@ fn children(item: &glib::Object, matches: &Matches) -> Option<gio::ListModel> {
                 .map(Node::Report)
                 .chain(skipped.iter().cloned().map(Node::Skipped)),
         ),
-        Node::Entry(r, Some(_)) => match matches.borrow().get(&r.id) {
-            Some(nodes) => store_of(nodes.iter().cloned()),
-            None => store_of([Node::Note("Loading…".into())]),
-        },
+        Node::Entry(r, Some(_)) => {
+            let mut loads = matches.borrow_mut();
+            match loads.done.get(&r.id) {
+                Some(nodes) => store_of(nodes.iter().cloned()),
+                None => {
+                    let s = store_of([Node::Note("Loading…".into())]);
+                    loads
+                        .waiting
+                        .entry(r.id.clone())
+                        .or_default()
+                        .push(s.downgrade());
+                    s
+                }
+            }
+        }
         _ => return None,
     };
     Some(store.upcast())
@@ -341,20 +366,20 @@ fn maybe_load(i: &Rc<Inner>, row: &gtk::TreeListRow) {
     let Some(Node::Entry(r, Some(rule))) = node_of(row) else {
         return;
     };
-    if i.matches.borrow().contains_key(&r.id) || !i.loading.borrow_mut().insert(r.id.clone()) {
+    if i.matches.borrow().done.contains_key(&r.id) || !i.loading.borrow_mut().insert(r.id.clone()) {
         return;
     }
-    let (w, row, id) = (Rc::downgrade(i), row.downgrade(), r.id);
+    let (w, id) = (Rc::downgrade(i), r.id);
     load_top_matches(rule, move |nodes| {
         let Some(i) = w.upgrade() else { return };
         i.loading.borrow_mut().remove(&id);
-        i.matches.borrow_mut().insert(id, nodes.clone());
-        let store = row
-            .upgrade()
-            .and_then(|r| r.children())
-            .and_downcast::<gio::ListStore>();
-        if let Some(store) = store {
-            let objs: Vec<glib::BoxedAnyObject> = nodes.into_iter().map(obj).collect();
+        let waiting = {
+            let mut loads = i.matches.borrow_mut();
+            loads.done.insert(id.clone(), nodes.clone());
+            loads.waiting.remove(&id).unwrap_or_default()
+        };
+        for store in waiting.iter().filter_map(|w| w.upgrade()) {
+            let objs: Vec<glib::BoxedAnyObject> = nodes.iter().cloned().map(obj).collect();
             store.splice(0, store.n_items(), &objs);
         }
     });
@@ -600,7 +625,7 @@ impl ReviewPage {
             .margin_end(12)
             .build();
         let select_button = gtk::Button::builder().css_classes(["flat"]).build();
-        let matches: Matches = Rc::new(RefCell::new(HashMap::new()));
+        let matches: Matches = Rc::new(RefCell::new(Loads::default()));
         let root = gio::ListStore::new::<glib::BoxedAnyObject>();
         let m = matches.clone();
         let tree =
