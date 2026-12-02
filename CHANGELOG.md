@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.4.0 - 2026-12-02
+
 ### Added
 - Folders skipped because another user owns files in them (root's
   `.terragrunt-cache` from `sudo terragrunt`, a container's build output) are
