@@ -146,6 +146,9 @@ pub struct WorktreesCfg {
 #[serde(default)]
 pub struct AppCachesCfg {
     pub enabled: bool,
+    /// Tick app-cache rows in new plans. Off by default: a cleared cache
+    /// makes its app slower until it refills.
+    pub preselect: bool,
     /// Cache dir names looked for under each app dir.
     pub cache_dirs: Vec<String>,
     pub apps: Vec<AppCfg>,
@@ -450,6 +453,7 @@ impl Default for AppCachesCfg {
     fn default() -> Self {
         AppCachesCfg {
             enabled: true,
+            preselect: false,
             cache_dirs: [
                 "Cache",
                 "Code Cache",
@@ -735,6 +739,8 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# cleaner configuration.
 [app_caches]
 # Browser and Electron app caches, skipped while the app runs.
 # enabled = true
+# Tick these rows in new plans. Off: they are listed but left for you to tick.
+# preselect = false
 # cache_dirs = ["Cache", "Code Cache", "GPUCache", "CacheStorage", "OptGuideOnDeviceModel", "cache2"]
 #
 # Apps. Defining any [[app_caches.apps]] replaces the whole list, so

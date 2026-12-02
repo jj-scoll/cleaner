@@ -132,7 +132,7 @@ fn finds_named_cache_dirs() {
     assert_eq!(e.category, "app_caches");
     assert_eq!(e.title, "Chrome: ~/.config/google-chrome");
     assert_eq!(e.reason, "4 cache dirs");
-    assert!(e.selected);
+    assert!(!e.selected, "app caches are never pre-selected");
     assert_eq!(e.note, None);
     assert!(e.bytes > 0);
     assert_eq!(
@@ -266,7 +266,7 @@ fn running_note_at_plan() {
         out.entries[0].note.as_deref(),
         Some("Chrome is running now; will be skipped if still running when you clean")
     );
-    assert!(out.entries[0].selected);
+    assert!(!out.entries[0].selected);
 }
 
 #[test]
@@ -424,7 +424,7 @@ fn chromium_model_is_its_own_row() {
         .find(|e| e.title == "Chromium on-device AI model")
         .unwrap();
     assert_eq!(m.reason, MODEL_REASON);
-    assert!(m.selected);
+    assert!(!m.selected);
     let want = cleaner::fsutil::measure::measure(&model, &mut InodeSet::default())
         .unwrap()
         .bytes;
@@ -504,4 +504,17 @@ fn foreign_app_root_yields_one_skip() {
     .unwrap();
     assert!(out.entries.is_empty(), "{:?}", out.entries);
     assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+}
+
+#[test]
+fn preselect_ticks_rows() {
+    let f = Fixture::new();
+    f.chrome_profile();
+    let mut config = Config::default();
+    config.app_caches.preselect = true;
+    let out = f.with_ctx(&config, |ctx, cat| {
+        cat.scan(ctx, &mut InodeSet::default()).unwrap()
+    });
+    assert_eq!(out.entries.len(), 1);
+    assert!(out.entries[0].selected);
 }

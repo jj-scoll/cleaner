@@ -7,6 +7,13 @@ published as its release notes.
 
 ## Unreleased
 
+### Changed
+
+- Browser and Electron caches (Chrome, Claude, Teams, …) are no longer
+  pre-selected: they are listed for you to tick. Set
+  `[app_caches] preselect = true`, or turn on "Pre-select in new plans" in
+  Settings, to have new plans tick them again.
+
 ## v0.5.0 - 2026-12-02
 
 ### Changed

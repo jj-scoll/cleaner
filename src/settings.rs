@@ -108,6 +108,9 @@ impl ConfigDoc {
         if n.app_caches.enabled != o.app_caches.enabled {
             changes.push(("app_caches", "enabled", n.app_caches.enabled.into()));
         }
+        if n.app_caches.preselect != o.app_caches.preselect {
+            changes.push(("app_caches", "preselect", n.app_caches.preselect.into()));
+        }
         let (nv, ov) = (&n.ide_versions, &o.ide_versions);
         if nv.enabled != ov.enabled {
             changes.push(("ide_versions", "enabled", nv.enabled.into()));
