@@ -1,7 +1,12 @@
 use cleaner::category::store::{StoreRule, Unit};
+use cleaner::hold::{Fate, Preview};
 use cleaner::object::Operation;
+use cleaner::object::{Object, WorktreeRef};
 use cleaner::plan::{Entry, EntryKind, Fingerprint, Plan, Skip, Target};
-use cleaner::view::review::{Confirm, Filter, ReviewModel, Sort, entry_line};
+use cleaner::view::review::{
+    Confirm, Filter, ReviewModel, Sort, entry_line, row_subtitle, short_age,
+};
+use std::collections::BTreeMap;
 
 fn entry(id: &str, category: &str, bytes: u64, selected: bool) -> Entry {
     Entry {
@@ -515,4 +520,128 @@ fn search_matches_path_outside_home() {
         m.selected_ids(&search("/home/x/.cache")),
         ids(&["caches:0"])
     );
+}
+
+fn one_row(m: &ReviewModel) -> cleaner::view::review::Row {
+    m.groups(None)
+        .into_iter()
+        .flat_map(|g| g.rows)
+        .next()
+        .expect("a row")
+}
+
+#[test]
+fn row_has_path_and_more() {
+    let mut m = ReviewModel::new(plan(
+        vec![at(
+            "artifacts:0",
+            "a",
+            10,
+            &["/home/x/a/target", "/home/x/b/target", "/home/x/c/target"],
+        )],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let r = one_row(&m);
+    assert_eq!(r.path.as_deref(), Some("~/a/target +2 more"));
+    assert_eq!(r.category, "artifacts");
+    assert_eq!(row_subtitle(&r), "~/a/target +2 more · because");
+}
+
+fn worktree(id: &str, path: &str, newest_mtime: i64) -> Entry {
+    Entry {
+        kind: EntryKind::Object {
+            obj: Object::Worktree(WorktreeRef {
+                path: path.into(),
+                main: "/home/x/repo".into(),
+                head: "abc".into(),
+                branch: None,
+                newest_mtime,
+                dev: 1,
+                ino: 2,
+                ignored: vec![],
+            }),
+        },
+        title: format!("wt {id}"),
+        ..entry(id, "artifacts", 10, true)
+    }
+}
+
+#[test]
+fn worktree_row_has_path_and_age() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            aged("artifacts:0", "item", 10, &[2_000]),
+            worktree("artifacts:1", "/home/x/wt", 1_000),
+        ],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    m.set_sort(Sort::Age);
+    let rows = &m.groups(None)[0].rows;
+    assert_eq!(titles(rows), ["wt artifacts:1", "item"], "oldest first");
+    assert_eq!(rows[0].path.as_deref(), Some("~/wt"));
+    assert_eq!(rows[0].touched, Some(1_000));
+    assert_eq!(rows[1].touched, Some(2_000));
+}
+
+#[test]
+fn subtitle_without_path() {
+    let docker = Entry {
+        kind: EntryKind::Object {
+            obj: Object::Docker { refs: vec![] },
+        },
+        ..entry("docker:0", "docker", 10, true)
+    };
+    let m = ReviewModel::new(plan(vec![docker.clone()], vec![], vec![]));
+    let r = one_row(&m);
+    assert_eq!(r.path, None);
+    assert_eq!(r.touched, None);
+    assert_eq!(row_subtitle(&r), "because");
+    let noted = Entry {
+        note: Some("the note".into()),
+        ..docker
+    };
+    let m = ReviewModel::new(plan(vec![noted], vec![], vec![]));
+    assert_eq!(row_subtitle(&one_row(&m)), "because\nthe note");
+}
+
+#[test]
+fn fate_tag_follows_hold() {
+    let perm = Entry {
+        permanent: true,
+        ..entry("trash:0", "trash", 10, true)
+    };
+    let held = entry("trash:1", "trash", 20, true);
+    let skipped = entry("trash:2", "trash", 30, true);
+    let gone = entry("trash:3", "trash", 40, true);
+    let mut m = ReviewModel::new(plan(vec![perm, held, skipped, gone], vec![], vec![]));
+    let by_id = |m: &ReviewModel| -> Vec<(String, bool)> {
+        let mut v: Vec<_> = m.groups(None)[0]
+            .rows
+            .iter()
+            .map(|r| (r.id.clone(), r.deletes_now))
+            .collect();
+        v.sort();
+        v
+    };
+    let want = |b: [bool; 4]| -> Vec<(String, bool)> {
+        (0..4).map(|i| (format!("trash:{i}"), b[i])).collect()
+    };
+    assert_eq!(by_id(&m), want([true, false, false, false]), "hold off");
+    let mut fates = BTreeMap::new();
+    fates.insert("trash:0".to_string(), Fate::Held);
+    fates.insert("trash:1".to_string(), Fate::Held);
+    fates.insert("trash:2".to_string(), Fate::Skipped("x".into()));
+    fates.insert("trash:3".to_string(), Fate::Permanent);
+    m.set_hold(Some(Preview { days: 7, fates }));
+    assert_eq!(by_id(&m), want([false, false, false, true]), "hold on");
+}
+
+#[test]
+fn short_age_days() {
+    assert_eq!(short_age(0, 214 * 86_400 + 5), "214 d");
+    assert_eq!(short_age(10, 0), "0 d");
 }

@@ -21,6 +21,15 @@ pub struct Row {
     pub permanent: bool,
     /// A store rule, tool operation or Nix closure: the size is a plan-time estimate.
     pub estimate: bool,
+    pub category: String,
+    /// The first path it deletes or names (under `~` when the model has a
+    /// home), with "+N more" when there are others.
+    pub path: Option<String>,
+    /// Unix time it was last touched, when known (what the Age sort uses).
+    pub touched: Option<i64>,
+    /// Cleaning it deletes it for good: its fate under holding when holding
+    /// is on, else the plan's `permanent`.
+    pub deletes_now: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -145,15 +154,43 @@ impl Sort {
 }
 
 /// When the entry was last used: the category's `last_active` if it set one,
-/// else its newest target's mtime.
+/// else its newest target's mtime, else a worktree's newest mtime.
 fn last_touched(e: &Entry) -> Option<i64> {
     e.last_active.or_else(|| match &e.kind {
         EntryKind::Item { targets } => targets.iter().map(|t| t.fp.newest_mtime).max(),
+        EntryKind::Object {
+            obj: Object::Worktree(w),
+        } => Some(w.newest_mtime),
+        EntryKind::Object {
+            obj: Object::OrphanWorktree { fp, .. },
+        } => Some(fp.newest_mtime),
         _ => None,
     })
 }
 
-fn row(e: &Entry, selected: bool) -> Row {
+/// `path` as shown: under `~` when `home` is set and it's inside it.
+fn shown_path(path: &Path, home: Option<&Path>) -> String {
+    match home {
+        Some(h) => crate::paths::tilde(path, h),
+        None => path.display().to_string(),
+    }
+}
+
+/// A row for `e`; paths go under `~` when `home` is set, and `hold` (holding
+/// on) decides `deletes_now`.
+fn row_in(e: &Entry, selected: bool, home: Option<&Path>, hold: Option<&Preview>) -> Row {
+    let paths = entry_paths(e);
+    let path = paths.first().map(|p| {
+        let shown = shown_path(p, home);
+        match paths.len() - 1 {
+            0 => shown,
+            more => format!("{shown} +{more} more"),
+        }
+    });
+    let deletes_now = match hold {
+        Some(h) => h.fates.get(&e.id).is_none_or(|f| *f == Fate::Permanent),
+        None => e.permanent,
+    };
     Row {
         id: e.id.clone(),
         title: e.title.clone(),
@@ -163,7 +200,34 @@ fn row(e: &Entry, selected: bool) -> Row {
         selected,
         permanent: e.permanent,
         estimate: e.is_estimate(),
+        category: e.category.clone(),
+        path,
+        touched: last_touched(e),
+        deletes_now,
     }
+}
+
+fn row(e: &Entry, selected: bool) -> Row {
+    row_in(e, selected, None, None)
+}
+
+/// A row's second line: `path · reason` (no path, just the reason), then
+/// the note on its own line.
+pub fn row_subtitle(r: &Row) -> String {
+    let mut s = match &r.path {
+        Some(p) => format!("{p} · {}", r.reason),
+        None => r.reason.clone(),
+    };
+    if let Some(note) = &r.note {
+        s.push('\n');
+        s.push_str(note);
+    }
+    s
+}
+
+/// Whole days from `touched` to `now`, as "214 d" (never negative).
+pub fn short_age(touched: i64, now: i64) -> String {
+    format!("{} d", (now - touched).max(0) / 86_400)
 }
 
 /// A `cleaner show` row: `{mark} {size:>10}  {title}  ({reason})`, then
@@ -226,17 +290,13 @@ impl ReviewModel {
         }
     }
 
+    fn row(&self, e: &Entry, selected: bool) -> Row {
+        row_in(e, selected, self.home.as_deref(), self.hold.as_ref())
+    }
+
     /// Shows and searches paths under `~` from now on.
     pub fn set_home(&mut self, home: PathBuf) {
         self.home = Some(home);
-    }
-
-    /// `path` as shown: under `~` when a home is set and it's inside it.
-    fn shown_path(&self, path: &Path) -> String {
-        match &self.home {
-            Some(home) => crate::paths::tilde(path, home),
-            None => path.display().to_string(),
-        }
     }
 
     /// Whether `f` keeps `e`: its category, and the search found in its
@@ -250,9 +310,11 @@ impl ReviewModel {
         }
         let needle = f.search.to_lowercase();
         e.title.to_lowercase().contains(&needle)
-            || entry_paths(e)
-                .into_iter()
-                .any(|p| self.shown_path(p).to_lowercase().contains(&needle))
+            || entry_paths(e).into_iter().any(|p| {
+                shown_path(p, self.home.as_deref())
+                    .to_lowercase()
+                    .contains(&needle)
+            })
     }
 
     /// What `hold::preview` says applying each entry will do (`None`:
@@ -294,7 +356,7 @@ impl ReviewModel {
                 };
                 let rows: Vec<Row> = sorted(&self.plan.entries)
                     .into_iter()
-                    .map(|e| row(e, self.selected.contains(&e.id)))
+                    .map(|e| self.row(e, self.selected.contains(&e.id)))
                     .collect();
                 let skipped: Vec<Skip> = self
                     .plan
@@ -305,7 +367,7 @@ impl ReviewModel {
                     .collect();
                 let report_only: Vec<Row> = sorted(&self.plan.report_only)
                     .into_iter()
-                    .map(|e| row(e, false))
+                    .map(|e| self.row(e, false))
                     .collect();
                 if rows.is_empty() && skipped.is_empty() && report_only.is_empty() {
                     return None;
