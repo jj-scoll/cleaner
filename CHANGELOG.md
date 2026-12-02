@@ -14,6 +14,9 @@ entry here before tagging.
   acts only on the ticked items they show. "Select all shown" replaces the
   per-category select-all. Long plans scroll smoothly: only the rows on
   screen are built.
+- A "Select older than" menu ticks exactly the shown items last touched
+  30 days, 90 days, 6 months or a year ago or more, and unticks the rest
+  shown. Items with no known age are never ticked by it.
 - Category buttons show each category's size instead of its item count,
   and wrap onto more lines instead of running off the edge.
 - The Age sort places worktrees by their last change, in the terminal view

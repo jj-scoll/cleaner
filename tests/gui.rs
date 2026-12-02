@@ -519,6 +519,36 @@ fn review_chips_wrap() {
     }
 }
 
+/// "Select older than" › "90 days" ticks exactly the shown rows that old.
+fn review_select_older() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let ago = |id: &str, bytes: u64, days: i64, selected: bool| Entry {
+        last_active: Some(now - days * 86_400),
+        ..entry(id, "trash", bytes, selected)
+    };
+    let m = model(plan(vec![
+        ago("trash:old", 20 * MIB, 100, false),
+        ago("trash:young", 30 * MIB, 10, true),
+    ]));
+    let page = ReviewPage::new(m.clone(), None);
+    let _win = on_screen(&page);
+    let menu = all::<gtk::MenuButton>(page.page().upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("Select older than"))
+        .expect("no Select older than menu");
+    let popover = menu.popover().expect("a popover");
+    let ninety = all::<gtk::Button>(popover.upcast_ref())
+        .into_iter()
+        .find(|b| b.label().as_deref() == Some("90 days"))
+        .expect("a 90 days entry");
+    ninety.emit_clicked();
+    assert_eq!(clean_label(&page), "Clean selected (20.0 MiB)");
+    assert_eq!(m.borrow().selected_ids(&Filter::default()), ["trash:old"]);
+}
+
 fn review_all_small_plan() {
     let page = ReviewPage::new(
         model(plan(vec![entry("trash:0", "trash", 10, false)])),
@@ -1156,6 +1186,7 @@ fn main() {
         ("review_lists_ranked_rows", review_lists_ranked_rows),
         ("review_store_rows_stay_open", review_store_rows_stay_open),
         ("review_chips_wrap", review_chips_wrap),
+        ("review_select_older", review_select_older),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

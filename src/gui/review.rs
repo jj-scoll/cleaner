@@ -14,7 +14,9 @@ use crate::category::store::{StoreRule, top_matches};
 use crate::fmt::{human_bytes, plural};
 use crate::plan::{EntryKind, Skip};
 use crate::view::category_label;
-use crate::view::review::{Confirm, Filter, ReviewModel, Row, Sort, row_subtitle, short_age};
+use crate::view::review::{
+    Confirm, Filter, OLDER_THAN, ReviewModel, Row, Sort, row_subtitle, short_age,
+};
 
 /// One line of the list, held in a `glib::BoxedAnyObject`.
 #[derive(Clone, Debug)]
@@ -592,6 +594,36 @@ fn activate(i: &Rc<Inner>, position: u32) {
     }
 }
 
+/// "Select older than", whose ages each tick exactly the shown rows that
+/// old (a menu, not a dropdown, so the same age can be applied again).
+fn older_menu(i: &Rc<Inner>) -> gtk::MenuButton {
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let popover = gtk::Popover::builder().child(&list).build();
+    for (label, days) in OLDER_THAN {
+        let b = gtk::Button::builder()
+            .label(label)
+            .css_classes(["flat"])
+            .build();
+        let (w, p) = (Rc::downgrade(i), popover.downgrade());
+        b.connect_clicked(move |_| {
+            let Some(i) = w.upgrade() else { return };
+            let f = i.filter.borrow().clone();
+            let open = i.tail_open();
+            i.model.borrow_mut().select_older(&f, open, days, i.now);
+            if let Some(p) = p.upgrade() {
+                p.popdown();
+            }
+            sync(&i);
+        });
+        list.append(&b);
+    }
+    gtk::MenuButton::builder()
+        .label("Select older than")
+        .popover(&popover)
+        .valign(gtk::Align::Start)
+        .build()
+}
+
 /// The header's second line: category chips, then sort and select-shown.
 fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
     // Flows onto more lines, like words, rather than running off the edge.
@@ -637,6 +669,7 @@ fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
     i.select_button.set_valign(gtk::Align::Start);
     bar.append(&chips);
     bar.append(picker);
+    bar.append(&older_menu(i));
     bar.append(&i.select_button);
     bar
 }
