@@ -2,7 +2,7 @@
 //! selection. Only plan entries can be selected; report-only rows never.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{category_label, category_order};
 use crate::fmt::{human_bytes, plural};
@@ -48,6 +48,26 @@ pub struct ReviewModel {
     sort: Sort,
     /// Set when holding is on: what applying each entry will do.
     hold: Option<Preview>,
+    /// Paths are shown and searched under `~` once set.
+    home: Option<PathBuf>,
+}
+
+/// Which entries the page shows and Clean acts on: one category (`None`:
+/// all) and a case-insensitive search of titles and paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub category: Option<String>,
+    pub search: String,
+}
+
+impl Filter {
+    /// Every entry of `category`.
+    pub fn category(category: &str) -> Filter {
+        Filter {
+            category: Some(category.to_string()),
+            ..Filter::default()
+        }
+    }
 }
 
 /// How a group's rows are ordered.
@@ -169,6 +189,25 @@ fn in_filter(category: &str, filter: Option<&str>) -> bool {
     filter.is_none_or(|f| f == category)
 }
 
+/// The paths an entry deletes or names: an item's targets, a store rule's
+/// root, an object's folder or profile. None for Docker, Flatpak and tool
+/// operations.
+fn entry_paths(e: &Entry) -> Vec<&Path> {
+    match &e.kind {
+        EntryKind::Item { targets } => targets.iter().map(|t| t.path.as_path()).collect(),
+        EntryKind::StoreRule { rule } => vec![&rule.root],
+        EntryKind::Object { obj } => match obj {
+            Object::Worktree(w) => vec![&w.path],
+            Object::OrphanWorktree { path, .. }
+            | Object::Symlink { path, .. }
+            | Object::RustupToolchain { path, .. } => vec![path],
+            Object::NixGenerations { profile, .. } => vec![profile],
+            Object::Docker { .. } | Object::Flatpak { .. } => vec![],
+        },
+        EntryKind::Operation { .. } => vec![],
+    }
+}
+
 impl ReviewModel {
     /// Starts with the plan's own selection.
     pub fn new(plan: Plan) -> ReviewModel {
@@ -183,7 +222,37 @@ impl ReviewModel {
             selected,
             sort: Sort::default(),
             hold: None,
+            home: None,
         }
+    }
+
+    /// Shows and searches paths under `~` from now on.
+    pub fn set_home(&mut self, home: PathBuf) {
+        self.home = Some(home);
+    }
+
+    /// `path` as shown: under `~` when a home is set and it's inside it.
+    fn shown_path(&self, path: &Path) -> String {
+        match &self.home {
+            Some(home) => crate::paths::tilde(path, home),
+            None => path.display().to_string(),
+        }
+    }
+
+    /// Whether `f` keeps `e`: its category, and the search found in its
+    /// title or one of its shown paths, ignoring case.
+    pub fn matches(&self, e: &Entry, f: &Filter) -> bool {
+        if !in_filter(&e.category, f.category.as_deref()) {
+            return false;
+        }
+        if f.search.is_empty() {
+            return true;
+        }
+        let needle = f.search.to_lowercase();
+        e.title.to_lowercase().contains(&needle)
+            || entry_paths(e)
+                .into_iter()
+                .any(|p| self.shown_path(p).to_lowercase().contains(&needle))
     }
 
     /// What `hold::preview` says applying each entry will do (`None`:
@@ -279,24 +348,24 @@ impl ReviewModel {
         }
     }
 
-    fn chosen(&self, filter: Option<&str>) -> impl Iterator<Item = &Entry> {
+    fn chosen<'a>(&'a self, filter: &'a Filter) -> impl Iterator<Item = &'a Entry> {
         self.plan
             .entries
             .iter()
-            .filter(move |e| self.selected.contains(&e.id) && in_filter(&e.category, filter))
+            .filter(move |e| self.selected.contains(&e.id) && self.matches(e, filter))
     }
 
     /// Selected entry ids in plan order.
-    pub fn selected_ids(&self, filter: Option<&str>) -> Vec<String> {
+    pub fn selected_ids(&self, filter: &Filter) -> Vec<String> {
         self.chosen(filter).map(|e| e.id.clone()).collect()
     }
 
-    pub fn selected_bytes(&self, filter: Option<&str>) -> u64 {
+    pub fn selected_bytes(&self, filter: &Filter) -> u64 {
         self.chosen(filter).map(|e| e.bytes).sum()
     }
 
     /// "Clean selected ({bytes})"
-    pub fn clean_label(&self, filter: Option<&str>) -> String {
+    pub fn clean_label(&self, filter: &Filter) -> String {
         format!(
             "Clean selected ({})",
             human_bytes(self.selected_bytes(filter))
@@ -304,7 +373,7 @@ impl ReviewModel {
     }
 
     /// The confirmation dialog's text for the current selection.
-    pub fn confirm(&self, filter: Option<&str>) -> Confirm {
+    pub fn confirm(&self, filter: &Filter) -> Confirm {
         let n = self.chosen(filter).count();
         if let Some(hold) = &self.hold {
             return self.confirm_hold(hold, filter, n);
@@ -325,7 +394,7 @@ impl ReviewModel {
 
     /// The confirmation while holding is on: which entries are held, which
     /// skipped (and why), which deleted for good.
-    fn confirm_hold(&self, hold: &Preview, filter: Option<&str>, n: usize) -> Confirm {
+    fn confirm_hold(&self, hold: &Preview, filter: &Filter, n: usize) -> Confirm {
         let fate = |e: &Entry| hold.fates.get(&e.id).cloned().unwrap_or(Fate::Permanent);
         let will = |k: usize| if k == 1 { "item will" } else { "items will" };
         let mut parts = Vec::new();
@@ -382,7 +451,7 @@ impl ReviewModel {
     }
 
     /// Appends the estimate and password notes for the current selection.
-    fn push_notes(&self, body: &mut String, filter: Option<&str>) {
+    fn push_notes(&self, body: &mut String, filter: &Filter) {
         let rule = self
             .chosen(filter)
             .any(|e| matches!(e.kind, EntryKind::StoreRule { .. }));

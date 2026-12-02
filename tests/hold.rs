@@ -13,7 +13,7 @@ use cleaner::object::{Object, Operation};
 use cleaner::paths::Paths;
 use cleaner::plan::{Entry, EntryKind, Plan, Target, fingerprint};
 use cleaner::protect::Protector;
-use cleaner::view::review::ReviewModel;
+use cleaner::view::review::{Filter, ReviewModel};
 use common::{mkfile, now, set_age};
 use std::collections::BTreeMap;
 use std::ffi::CString;
@@ -812,7 +812,7 @@ fn confirm_text_names_held_skipped_and_permanent() {
     );
     fates.insert("nix:0".to_string(), Fate::Permanent);
     m.set_hold(Some(Preview { days: 7, fates }));
-    let c = m.confirm(None);
+    let c = m.confirm(&Filter::default());
     assert_eq!(c.heading, "Clean 3 items?");
     for want in [
         "1 item (1.0 MiB) will move to the holding area for 7 days",

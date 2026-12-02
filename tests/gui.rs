@@ -18,7 +18,7 @@ use cleaner::log::LogLine;
 use cleaner::plan::{Entry, EntryKind, Plan, Skip};
 use cleaner::view::dashboard::{FreedCard, dashboard};
 use cleaner::view::history::history;
-use cleaner::view::review::{ReviewModel, Sort};
+use cleaner::view::review::{Filter, ReviewModel, Sort};
 use cleaner::view::usage::{level, roots};
 use jiff::tz::TimeZone;
 use std::cell::RefCell;
@@ -171,7 +171,7 @@ fn review_toggle_updates_clean_button() {
         .expect("a row check button");
     row_check.set_active(false);
     assert_eq!(clean_label(&page), "Clean selected (1.0 KiB)");
-    assert_eq!(m.borrow().selected_ids(None).len(), 1);
+    assert_eq!(m.borrow().selected_ids(&Filter::default()).len(), 1);
 
     let group_check = checks
         .iter()

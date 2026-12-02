@@ -4,7 +4,7 @@
 
 use crate::fmt::human_bytes;
 use crate::view::category_label;
-use crate::view::review::{Confirm, ReviewModel, Sort, row_line};
+use crate::view::review::{Confirm, Filter, ReviewModel, Sort, row_line};
 
 /// A key press, as the reducer sees it (see `super::key_from_event`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +200,7 @@ impl App {
                 _ => None,
             })
             .collect();
-        let mut ids = self.model.selected_ids(None);
+        let mut ids = self.model.selected_ids(&Filter::default());
         ids.retain(|id| visible.contains(id));
         ids
     }
@@ -220,17 +220,17 @@ impl App {
     pub fn confirm(&self) -> Confirm {
         let mut shown = self.model.clone();
         let ids = self.selected_ids();
-        for id in self.model.selected_ids(None) {
+        for id in self.model.selected_ids(&Filter::default()) {
             if !ids.contains(&id) {
                 shown.set(&id, false);
             }
         }
-        shown.confirm(None)
+        shown.confirm(&Filter::default())
     }
 
     /// How many selected entries the filter hides.
     pub fn hidden_selected(&self) -> usize {
-        self.model.selected_ids(None).len() - self.selected_ids().len()
+        self.model.selected_ids(&Filter::default()).len() - self.selected_ids().len()
     }
 
     pub fn handle(&mut self, key: Key) -> Action {
@@ -570,7 +570,7 @@ pub(crate) mod tests {
         // `a` only touches what the filter shows.
         goto(&mut a, "i:caches:0");
         press(&mut a, "a");
-        assert_eq!(a.model().selected_ids(None), ["trash:0"]);
+        assert_eq!(a.model().selected_ids(&Filter::default()), ["trash:0"]);
         press(&mut a, "/");
         a.handle(Key::Esc);
         assert_eq!(a.filter(), "", "Esc clears the filter");
@@ -613,7 +613,10 @@ pub(crate) mod tests {
         assert_eq!(a.screen(), Screen::Confirm);
         assert_eq!(press(&mut a, "y"), Action::Apply(vec!["caches:0".into()]));
         // The hidden tick is kept, and counts again once the filter is gone.
-        assert_eq!(a.model().selected_ids(None), ["trash:0", "caches:0"]);
+        assert_eq!(
+            a.model().selected_ids(&Filter::default()),
+            ["trash:0", "caches:0"]
+        );
     }
 
     #[test]

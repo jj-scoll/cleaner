@@ -24,7 +24,7 @@ use crate::paths::Paths;
 use crate::plan::{Plan, Requested, resolve_requested};
 use crate::settings::ConfigDoc;
 use crate::view::dashboard::{scan_detail, scan_done};
-use crate::view::review::{ReviewModel, Sort};
+use crate::view::review::{Filter, ReviewModel, Sort};
 use crate::view::usage as view_usage;
 use dashboard::DashboardPage;
 use review::{ReviewPage, confirm_dialog};
@@ -357,14 +357,14 @@ impl App {
             return;
         };
         let mut model = ReviewModel::new(plan.clone());
-        let ids = model.selected_ids(None);
+        let ids = model.selected_ids(&Filter::default());
         if ids.is_empty() {
             return;
         }
         let hold = self.hold_preview(&plan);
         let held = hold.is_some();
         model.set_hold(hold);
-        let dialog = confirm_dialog(&model.confirm(None));
+        let dialog = confirm_dialog(&model.confirm(&Filter::default()));
         let app = Rc::downgrade(self);
         dialog.connect_response(Some("delete"), move |_, _| {
             if let Some(app) = app.upgrade() {

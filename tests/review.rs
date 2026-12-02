@@ -1,7 +1,7 @@
 use cleaner::category::store::{StoreRule, Unit};
 use cleaner::object::Operation;
 use cleaner::plan::{Entry, EntryKind, Fingerprint, Plan, Skip, Target};
-use cleaner::view::review::{Confirm, ReviewModel, Sort, entry_line};
+use cleaner::view::review::{Confirm, Filter, ReviewModel, Sort, entry_line};
 
 fn entry(id: &str, category: &str, bytes: u64, selected: bool) -> Entry {
     Entry {
@@ -57,7 +57,10 @@ fn initial_selection_matches_plan() {
         vec![],
         vec![],
     ));
-    assert_eq!(m.selected_ids(None), ids(&["trash:0", "caches:0"]));
+    assert_eq!(
+        m.selected_ids(&Filter::default()),
+        ids(&["trash:0", "caches:0"])
+    );
     assert_eq!(m.plan().id, "20261111T030000Z");
 }
 
@@ -71,16 +74,22 @@ fn toggle_and_totals() {
         vec![],
         vec![],
     ));
-    let before = m.selected_bytes(None);
+    let before = m.selected_bytes(&Filter::default());
     m.set("trash:0", false);
-    assert_eq!(m.selected_bytes(None), before - 4096);
-    assert_eq!(m.clean_label(None), "Clean selected (1.0 KiB)");
+    assert_eq!(m.selected_bytes(&Filter::default()), before - 4096);
+    assert_eq!(
+        m.clean_label(&Filter::default()),
+        "Clean selected (1.0 KiB)"
+    );
     m.set("trash:0", true);
-    assert_eq!(m.selected_bytes(None), before);
+    assert_eq!(m.selected_bytes(&Filter::default()), before);
     m.set_category("trash", false);
-    assert_eq!(m.selected_ids(None), Vec::<String>::new());
+    assert_eq!(m.selected_ids(&Filter::default()), Vec::<String>::new());
     m.set_category("trash", true);
-    assert_eq!(m.selected_ids(None), ids(&["trash:0", "trash:1"]));
+    assert_eq!(
+        m.selected_ids(&Filter::default()),
+        ids(&["trash:0", "trash:1"])
+    );
 }
 
 #[test]
@@ -93,8 +102,11 @@ fn filter_limits_selection() {
         vec![],
         vec![],
     ));
-    assert_eq!(m.selected_ids(Some("caches")), ids(&["caches:0"]));
-    assert_eq!(m.selected_bytes(Some("caches")), 10);
+    assert_eq!(
+        m.selected_ids(&Filter::category("caches")),
+        ids(&["caches:0"])
+    );
+    assert_eq!(m.selected_bytes(&Filter::category("caches")), 10);
     let groups = m.groups(Some("caches"));
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].category, "caches");
@@ -111,7 +123,7 @@ fn report_only_cannot_be_selected() {
     ));
     m.set("idle_folders:0", true);
     m.set_category("idle_folders", true);
-    assert_eq!(m.selected_ids(None), ids(&["trash:0"]));
+    assert_eq!(m.selected_ids(&Filter::default()), ids(&["trash:0"]));
     let groups = m.groups(Some("idle_folders"));
     assert_eq!(groups.len(), 1);
     assert!(groups[0].rows.is_empty());
@@ -130,7 +142,7 @@ fn confirm_copy() {
         vec![],
     ));
     assert_eq!(
-        m.confirm(None),
+        m.confirm(&Filter::default()),
         Confirm {
             heading: "Delete 2 items?".into(),
             body: "2.0 KiB will be deleted now. This cannot be undone.".into(),
@@ -145,7 +157,7 @@ fn confirm_copy() {
         vec![],
         vec![],
     ));
-    let c = m.confirm(None);
+    let c = m.confirm(&Filter::default());
     assert_eq!(c.heading, "Delete 2 items?");
     assert!(
         c.body.ends_with(" Cache rule sizes are estimates."),
@@ -153,8 +165,15 @@ fn confirm_copy() {
         c.body
     );
     // Filtered to trash, no store rule is included.
-    assert!(!m.confirm(Some("trash")).body.contains("estimates"));
-    assert_eq!(m.confirm(Some("trash")).heading, "Delete 1 item?");
+    assert!(
+        !m.confirm(&Filter::category("trash"))
+            .body
+            .contains("estimates")
+    );
+    assert_eq!(
+        m.confirm(&Filter::category("trash")).heading,
+        "Delete 1 item?"
+    );
 }
 
 #[test]
@@ -226,7 +245,7 @@ fn operation_row_is_estimate_and_confirm_copy() {
     let trash = groups.iter().find(|g| g.category == "trash").unwrap();
     assert!(!trash.rows[0].estimate);
     assert_eq!(
-        m.confirm(None).body,
+        m.confirm(&Filter::default()).body,
         "2.0 KiB will be deleted now. This cannot be undone. Tool operation sizes are estimates."
     );
 
@@ -239,7 +258,7 @@ fn operation_row_is_estimate_and_confirm_copy() {
         vec![],
         vec![],
     ));
-    let body = m.confirm(None).body;
+    let body = m.confirm(&Filter::default()).body;
     assert!(
         body.contains(" Cache rule sizes are estimates. Tool operation sizes are estimates."),
         "{body}"
@@ -266,15 +285,15 @@ fn password_suffix() {
         ..entry("nix:1", "nix", 1024, true)
     };
     let m = ReviewModel::new(plan(vec![sys(false), gc.clone()], vec![], vec![]));
-    assert!(!m.confirm(None).body.contains("password"));
+    assert!(!m.confirm(&Filter::default()).body.contains("password"));
 
     let m = ReviewModel::new(plan(vec![sys(true), gc], vec![], vec![]));
     assert!(
-        m.confirm(None).body.ends_with(
+        m.confirm(&Filter::default()).body.ends_with(
             " Tool operation and Nix closure sizes are estimates. You'll be asked for your password for the system generations."
         ),
         "{}",
-        m.confirm(None).body
+        m.confirm(&Filter::default()).body
     );
 }
 
@@ -295,7 +314,7 @@ fn nix_closure_rows_are_estimates_in_confirm() {
     let groups = m.groups(None);
     assert!(groups[0].rows[0].estimate);
     assert_eq!(
-        m.confirm(None).body,
+        m.confirm(&Filter::default()).body,
         "About 1.0 KiB will be deleted now. This cannot be undone. Nix closure sizes are estimates. \
          You'll be asked for your password for the system generations."
     );
@@ -413,4 +432,87 @@ fn sort_next_cycles_size_name_age() {
     assert_eq!(Sort::Size.next(), Sort::Name);
     assert_eq!(Sort::Name.next(), Sort::Age);
     assert_eq!(Sort::Age.next(), Sort::Size);
+}
+
+/// An artifacts entry with one target per path in `paths`.
+fn at(id: &str, title: &str, bytes: u64, paths: &[&str]) -> Entry {
+    let targets = paths
+        .iter()
+        .map(|p| Target {
+            path: (*p).into(),
+            fp: Fingerprint {
+                dev: 1,
+                ino: 1,
+                newest_mtime: 0,
+            },
+        })
+        .collect();
+    Entry {
+        title: title.into(),
+        kind: EntryKind::Item { targets },
+        ..entry(id, "artifacts", bytes, true)
+    }
+}
+
+fn search(s: &str) -> Filter {
+    Filter {
+        search: s.into(),
+        ..Filter::default()
+    }
+}
+
+#[test]
+fn search_limits_selection() {
+    let mut m = ReviewModel::new(plan(
+        vec![
+            at("artifacts:0", "Old-Thing target", 10, &[]),
+            entry("trash:0", "trash", 20, true),
+        ],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    let f = search("old-thing");
+    assert_eq!(m.selected_ids(&f), ids(&["artifacts:0"]));
+    assert_eq!(m.clean_label(&f), "Clean selected (10 B)");
+    assert_eq!(m.confirm(&f).heading, "Delete 1 item?");
+    let both = Filter {
+        category: Some("trash".into()),
+        search: "old".into(),
+    };
+    assert!(m.selected_ids(&both).is_empty());
+    assert_eq!(
+        m.selected_ids(&search("")),
+        ids(&["artifacts:0", "trash:0"])
+    );
+}
+
+#[test]
+fn search_matches_path_under_tilde() {
+    let mut m = ReviewModel::new(plan(
+        vec![at(
+            "artifacts:0",
+            "proj",
+            10,
+            &["/home/x/src/proj/target", "/home/x/src/proj/.venv"],
+        )],
+        vec![],
+        vec![],
+    ));
+    m.set_home("/home/x".into());
+    assert_eq!(
+        m.selected_ids(&search("~/SRC/proj/.venv")),
+        ids(&["artifacts:0"])
+    );
+    assert!(m.selected_ids(&search("/home/x")).is_empty());
+}
+
+#[test]
+fn search_matches_path_outside_home() {
+    let mut m = ReviewModel::new(plan(vec![store_entry("caches:0", 10)], vec![], vec![]));
+    m.set_home("/home/y".into());
+    assert_eq!(
+        m.selected_ids(&search("/home/x/.cache")),
+        ids(&["caches:0"])
+    );
 }

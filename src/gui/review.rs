@@ -10,12 +10,12 @@ use crate::category::store::{StoreRule, top_matches};
 use crate::fmt::{human_bytes, plural};
 use crate::plan::EntryKind;
 use crate::view::category_label;
-use crate::view::review::{Confirm, ReviewModel, Row, Sort};
+use crate::view::review::{Confirm, Filter, ReviewModel, Row, Sort};
 
 struct Inner {
     clean_button: gtk::Button,
     model: Rc<RefCell<ReviewModel>>,
-    filter: Option<String>,
+    filter: Filter,
     /// (entry id, its check button)
     row_checks: RefCell<Vec<(String, gtk::CheckButton)>>,
     /// (category id, its group-level check button)
@@ -86,7 +86,7 @@ fn sync(i: &Inner) {
     i.syncing.set(true);
     {
         let m = i.model.borrow();
-        let selected = m.selected_ids(None);
+        let selected = m.selected_ids(&Filter::default());
         for (id, check) in i.row_checks.borrow().iter() {
             check.set_active(selected.contains(id));
         }
@@ -102,7 +102,7 @@ fn sync(i: &Inner) {
             check.set_active(on == ids.len());
             check.set_inconsistent(on > 0 && on < ids.len());
         }
-        let filter = i.filter.as_deref();
+        let filter = &i.filter;
         i.clean_button.set_label(&m.clean_label(filter));
         i.clean_button.set_sensitive(m.selected_bytes(filter) > 0);
     }
@@ -195,7 +195,10 @@ fn fill(inner: &Rc<Inner>) {
     inner.row_checks.borrow_mut().clear();
     inner.group_checks.borrow_mut().clear();
     let weak = Rc::downgrade(inner);
-    let groups = inner.model.borrow().groups(inner.filter.as_deref());
+    let groups = inner
+        .model
+        .borrow()
+        .groups(inner.filter.category.as_deref());
     for g in groups {
         let group = adw::PreferencesGroup::builder().title(&g.label).build();
         let header = gtk::Box::builder()
@@ -369,7 +372,10 @@ impl ReviewPage {
         let inner = Rc::new(Inner {
             clean_button: clean_button.clone(),
             model: model.clone(),
-            filter: filter.clone(),
+            filter: Filter {
+                category: filter.clone(),
+                ..Filter::default()
+            },
             row_checks: RefCell::new(Vec::new()),
             group_checks: RefCell::new(Vec::new()),
             syncing: Cell::new(false),
@@ -400,10 +406,7 @@ impl ReviewPage {
             let Some(i) = w.upgrade() else { return };
             let (confirm, ids) = {
                 let m = i.model.borrow();
-                (
-                    m.confirm(i.filter.as_deref()),
-                    m.selected_ids(i.filter.as_deref()),
-                )
+                (m.confirm(&i.filter), m.selected_ids(&i.filter))
             };
             let dialog = confirm_dialog(&confirm);
             let w = w.clone();
