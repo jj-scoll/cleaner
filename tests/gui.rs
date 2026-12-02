@@ -453,7 +453,7 @@ fn review_store_rows_stay_open() {
     );
     search.set_text("");
     pump(400);
-    chip(&page, "Tool caches 2").set_active(true);
+    chip(&page, "Tool caches · ~21.0 MiB").set_active(true);
     pump(100);
     assert_eq!(
         open(&page),
@@ -461,6 +461,62 @@ fn review_store_rows_stay_open() {
         "after chip: {:#?}",
         listed(&page)
     );
+}
+
+/// With many categories at the default window width, the chips wrap
+/// instead of running off the edge: every chip lies inside the page.
+fn review_chips_wrap() {
+    let cats = [
+        "artifacts",
+        "worktrees",
+        "caches",
+        "app_caches",
+        "ide_versions",
+        "toolchains",
+        "docker",
+        "nix",
+        "trash",
+    ];
+    let p = plan(
+        cats.iter()
+            .enumerate()
+            .map(|(n, c)| entry(&format!("{c}:0"), c, (n as u64 + 1) * 20 * MIB, true))
+            .collect(),
+    );
+    let page = ReviewPage::new(model(p), None);
+    let nav = adw::NavigationView::new();
+    nav.push(&page.page());
+    let win = gtk::Window::builder()
+        .default_width(900)
+        .default_height(700)
+        .child(&nav)
+        .build();
+    win.present();
+    pump(300);
+    let width = page.page().width() as f32;
+    let chips: Vec<gtk::ToggleButton> = all::<gtk::ToggleButton>(page.page().upcast_ref())
+        .into_iter()
+        .filter(|b| b.has_css_class("chip"))
+        .collect();
+    assert_eq!(chips.len(), cats.len() + 1, "All plus one per category");
+    for b in &chips {
+        let r = b.compute_bounds(&page.page()).expect("chip laid out");
+        assert!(
+            r.x() >= 0.0 && r.x() + r.width() <= width,
+            "{:?} at {}..{} is outside the {width} px page",
+            b.label(),
+            r.x(),
+            r.x() + r.width()
+        );
+        // Flowed like words, not stretched into grid columns.
+        let (_, natural, _, _) = b.measure(gtk::Orientation::Horizontal, -1);
+        assert!(
+            r.width() <= natural as f32 + 1.0,
+            "{:?} stretched to {} px (natural {natural})",
+            b.label(),
+            r.width()
+        );
+    }
 }
 
 fn review_all_small_plan() {
@@ -487,10 +543,10 @@ fn review_chip_filters_rows() {
     let page = ReviewPage::new(model(p), Some("trash".into()));
     let _win = on_screen(&page);
     assert_eq!(page.page().title(), "Review plan");
-    assert!(chip(&page, "Trash 1").is_active());
+    assert!(chip(&page, "Trash · 30.0 MiB").is_active());
     assert_eq!(listed(&page), ["title trash:0"]);
     assert_eq!(clean_label(&page), "Clean selected (30.0 MiB)");
-    chip(&page, "All 2").set_active(true);
+    chip(&page, "All · 50.0 MiB").set_active(true);
     assert_eq!(listed(&page), ["title trash:0", "title caches:0"]);
     assert_eq!(clean_label(&page), "Clean selected (50.0 MiB)");
 }
@@ -1099,6 +1155,7 @@ fn main() {
         ),
         ("review_lists_ranked_rows", review_lists_ranked_rows),
         ("review_store_rows_stay_open", review_store_rows_stay_open),
+        ("review_chips_wrap", review_chips_wrap),
         ("review_all_small_plan", review_all_small_plan),
         ("review_chip_filters_rows", review_chip_filters_rows),
         (

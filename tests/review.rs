@@ -748,13 +748,15 @@ fn not_offered_collects_report_and_skipped() {
     assert!(r.not_offered.is_empty());
 }
 
+/// Chips show each category's offered size, "~" when any of it is an
+/// estimate; a category with nothing offered shows just its name.
 #[test]
-fn chips_count_entries() {
+fn chips_show_sizes() {
     let m = ReviewModel::new(plan(
         vec![
-            entry("trash:0", "trash", 10, true),
-            entry("trash:1", "trash", 10, true),
-            entry("caches:0", "caches", 10, true),
+            entry("trash:0", "trash", 10 * MIB, true),
+            entry("trash:1", "trash", 10 * MIB, false),
+            store_entry("caches:0", 5 * MIB),
         ],
         vec![],
         vec![Skip {
@@ -765,7 +767,7 @@ fn chips_count_entries() {
     ));
     let chips = m.chips();
     assert_eq!(chips[0].category, None);
-    assert_eq!(chips[0].label, "All 3");
+    assert_eq!(chips[0].label, "All · ~25.0 MiB");
     let cats: Vec<_> = chips[1..]
         .iter()
         .map(|c| c.category.clone().unwrap())
@@ -780,9 +782,9 @@ fn chips_count_entries() {
             .label
             .clone()
     };
-    assert_eq!(label("trash"), "Trash 2");
-    assert_eq!(label("caches"), "Tool caches 1");
-    assert_eq!(label("docker"), "Docker 0");
+    assert_eq!(label("trash"), "Trash · 20.0 MiB");
+    assert_eq!(label("caches"), "Tool caches · ~5.0 MiB");
+    assert_eq!(label("docker"), "Docker");
 }
 
 #[test]

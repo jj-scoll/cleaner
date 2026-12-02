@@ -163,7 +163,7 @@ Run `cleaner timer uninstall` before the first switch if you had installed the t
 
 - Linux with a systemd user session (for the timers) and a freedesktop notification daemon.
 - A recent stable Rust toolchain (edition 2024).
-- For the GUI: GTK ≥ 4.10 and libadwaita ≥ 1.6, plus `pkg-config`.
+- For the GUI: GTK ≥ 4.10 and libadwaita ≥ 1.7, plus `pkg-config`.
 - Optional, each enabling its category: `git`, `docker`, `nix`, `uv`, `go`, `rustup`, `conda`, `flatpak` (nvm and pyenv are found by their directories). A missing tool means its category is skipped, with a reason.
 
 #### Build
@@ -182,7 +182,7 @@ nix develop --profile .gcroots/devshell -c cargo build --release
 ```sh
 # Fedora
 sudo dnf install gtk4-devel libadwaita-devel pkgconf-pkg-config
-# Debian 13 / Ubuntu 24.10+
+# Debian 13 / Ubuntu 25.04+
 sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config
 # Arch
 sudo pacman -S gtk4 libadwaita pkgconf

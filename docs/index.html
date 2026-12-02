@@ -485,7 +485,7 @@ services.cleaner = {
       <summary>Build from source, and install the timers by hand</summary>
       <div class="details-body">
         <h4>Requirements</h4>
-        <p class="dim">A recent stable Rust toolchain (edition 2024). For the GUI: GTK 4.10 and libadwaita 1.6 or newer, plus <code>pkg-config</code>. Optional, each enabling its category: <code>git</code>, <code>docker</code>, <code>nix</code>, <code>uv</code>, <code>go</code>.</p>
+        <p class="dim">A recent stable Rust toolchain (edition 2024). For the GUI: GTK 4.10 and libadwaita 1.7 or newer, plus <code>pkg-config</code>. Optional, each enabling its category: <code>git</code>, <code>docker</code>, <code>nix</code>, <code>uv</code>, <code>go</code>.</p>
         <h4>Build</h4>
 <pre><code><span class="c"># With Nix: the flake provides a dev shell with GTK and libadwaita</span>
 mkdir -p .gcroots
@@ -493,7 +493,7 @@ nix develop --profile .gcroots/devshell -c cargo build --release
 
 <span class="c"># Without Nix, install the GTK development packages first</span>
 sudo dnf install gtk4-devel libadwaita-devel pkgconf-pkg-config   <span class="c"># Fedora</span>
-sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config         <span class="c"># Debian 13 / Ubuntu 24.10+</span>
+sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config         <span class="c"># Debian 13 / Ubuntu 25.04+</span>
 sudo pacman -S gtk4 libadwaita pkgconf                            <span class="c"># Arch</span>
 cargo build --release
 

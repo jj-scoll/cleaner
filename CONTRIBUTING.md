@@ -24,12 +24,12 @@ CI uses a second shell, `nix develop .#ci`, which also pins `cargo`, `rustc` and
 - Linux with a systemd user session and a freedesktop notification daemon.
 - A recent stable Rust toolchain (edition 2024), with `clippy`.
 - `git` (the test suite builds real repos and worktrees).
-- For the GUI: GTK >= 4.10, libadwaita >= 1.6 and `pkg-config`:
+- For the GUI: GTK >= 4.10, libadwaita >= 1.7 and `pkg-config`:
 
   ```sh
   # Fedora
   sudo dnf install gtk4-devel libadwaita-devel pkgconf-pkg-config
-  # Debian 13 / Ubuntu 24.10+
+  # Debian 13 / Ubuntu 25.04+
   sudo apt install libgtk-4-dev libadwaita-1-dev pkg-config
   # Arch
   sudo pacman -S gtk4 libadwaita pkgconf

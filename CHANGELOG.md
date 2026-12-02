@@ -14,8 +14,12 @@ entry here before tagging.
   acts only on the ticked items they show. "Select all shown" replaces the
   per-category select-all. Long plans scroll smoothly: only the rows on
   screen are built.
+- Category buttons show each category's size instead of its item count,
+  and wrap onto more lines instead of running off the edge.
 - The Age sort places worktrees by their last change, in the terminal view
   too, instead of putting them all at the end.
+- The GUI now needs libadwaita 1.7 or newer (was 1.6): Debian 13,
+  Ubuntu 25.04, Fedora 42 or later.
 
 ## v0.3.3 - 2026-12-01
 

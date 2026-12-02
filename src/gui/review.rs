@@ -594,7 +594,13 @@ fn activate(i: &Rc<Inner>, position: u32) {
 
 /// The header's second line: category chips, then sort and select-shown.
 fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
-    let chips = gtk::Box::builder().spacing(6).build();
+    // Flows onto more lines, like words, rather than running off the edge.
+    let chips = adw::WrapBox::builder()
+        .child_spacing(6)
+        .line_spacing(6)
+        .hexpand(true)
+        .valign(gtk::Align::Start)
+        .build();
     let mut first: Option<gtk::ToggleButton> = None;
     let initial = i.filter.borrow().category.clone();
     for chip in i.model.borrow().chips() {
@@ -619,12 +625,6 @@ fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
         });
         chips.append(&b);
     }
-    let chips_scroll = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Automatic)
-        .vscrollbar_policy(gtk::PolicyType::Never)
-        .hexpand(true)
-        .child(&chips)
-        .build();
     let bar = gtk::Box::builder()
         .spacing(12)
         .margin_start(12)
@@ -632,7 +632,10 @@ fn chip_bar(i: &Rc<Inner>, picker: &gtk::DropDown) -> gtk::Box {
         .margin_top(6)
         .margin_bottom(6)
         .build();
-    bar.append(&chips_scroll);
+    // Beside wrapped chips, stay level with their first line.
+    picker.set_valign(gtk::Align::Start);
+    i.select_button.set_valign(gtk::Align::Start);
+    bar.append(&chips);
     bar.append(picker);
     bar.append(&i.select_button);
     bar

@@ -472,22 +472,36 @@ impl ReviewModel {
         }
     }
 
-    /// "All" with every offered entry, then one chip per category that has
-    /// any row (offered, report-only or skipped), in category order.
+    /// "All", then one chip per category that has any row (offered,
+    /// report-only or skipped), in category order. Each is labelled with
+    /// its offered size ("~" when any of it is an estimate); a category
+    /// with nothing offered shows just its name.
     pub fn chips(&self) -> Vec<Chip> {
         let p = &self.plan;
+        let label = |name: String, offered: Vec<&Entry>| {
+            if offered.is_empty() {
+                return name;
+            }
+            let bytes = offered.iter().map(|e| e.bytes).sum();
+            let est = if offered.iter().any(|e| e.is_estimate()) {
+                "~"
+            } else {
+                ""
+            };
+            format!("{name} · {est}{}", human_bytes(bytes))
+        };
         let mut chips = vec![Chip {
             category: None,
-            label: format!("All {}", p.entries.len()),
+            label: label("All".into(), p.entries.iter().collect()),
         }];
         for c in category_order(p) {
-            let offered = p.entries.iter().filter(|e| e.category == c).count();
-            let any = offered > 0
+            let offered: Vec<&Entry> = p.entries.iter().filter(|e| e.category == c).collect();
+            let any = !offered.is_empty()
                 || p.report_only.iter().any(|e| e.category == c)
                 || p.skipped.iter().any(|s| s.category == c);
             if any {
                 chips.push(Chip {
-                    label: format!("{} {offered}", category_label(&c)),
+                    label: label(category_label(&c), offered),
                     category: Some(c),
                 });
             }
