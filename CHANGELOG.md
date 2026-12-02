@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.5.0 - 2026-12-02
+
 ### Changed
 
 - "Large and old" rows can now be deleted: tick each one by hand in the
