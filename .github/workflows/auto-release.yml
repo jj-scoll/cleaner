@@ -1,0 +1,62 @@
+name: Auto release
+
+# After CI passes on a push to main, scripts/release-bump.sh picks the next
+# version from the commits since the last v* tag (feat -> minor, other program
+# changes -> patch, ci/docs/readme/chore/test/release only -> no release). This
+# commits "release: vX.Y.Z" to main as github-actions, tags it and publishes
+# the release through release.yml. A push made with GITHUB_TOKEN starts no
+# workflow, so the release commit doesn't loop back through CI.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump, commit and tag
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - id: bump
+        name: Bump the version, commit and tag
+        run: |
+          tag=$(scripts/release-bump.sh)
+          if [ -z "$tag" ]; then
+            echo "Only ci/docs/readme/chore/test/release commits since the last tag: nothing to release."
+            exit 0
+          fi
+          scripts/release-bump.sh --apply
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "release: $tag"
+          git tag -a "$tag" -m "$tag"
+          # Fails (and releases nothing) if main moved on since CI ran; the
+          # run for the newer commit releases instead.
+          git push origin "HEAD:refs/heads/main" "refs/tags/$tag"
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+  release:
+    name: Release
+    needs: bump
+    if: needs.bump.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.bump.outputs.tag }}

@@ -1,8 +1,9 @@
 # Changelog
 
-Notable changes to cleaner. The release workflow publishes the section whose
-heading matches the tag (`## v0.2.0 …`) as that release's notes, so add an
-entry here before tagging.
+Notable changes to cleaner. Add entries under "Unreleased" with your change.
+Each merge to main that changes the program is released automatically: the
+"Unreleased" section becomes that version's heading (`## v0.4.0 - …`) and is
+published as its release notes.
 
 ## Unreleased
 
