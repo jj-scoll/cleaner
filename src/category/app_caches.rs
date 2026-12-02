@@ -1,5 +1,7 @@
 //! Browser and Electron app caches (spec §5.2d): one store-rule row per app
 //! dir, deleting only the named cache dirs, and never while the app runs.
+//! Rows are not pre-selected unless `preselect` is on: clearing them makes
+//! the app slower until the cache refills.
 
 use std::path::{Path, PathBuf};
 
@@ -80,7 +82,7 @@ impl Category for AppCaches {
                         bytes: matches.iter().map(|m| m.bytes).sum(),
                         reason,
                         kind: EntryKind::StoreRule { rule },
-                        selected: true,
+                        selected: cfg.preselect,
                         permanent: false,
                         note: note.clone(),
                         last_active: None,

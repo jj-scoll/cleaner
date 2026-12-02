@@ -247,6 +247,7 @@ struct Inner {
     worktrees_enabled: adw::SwitchRow,
     worktrees_idle: adw::SpinRow,
     app_caches_enabled: adw::SwitchRow,
+    app_caches_preselect: adw::SwitchRow,
     ide_enabled: adw::SwitchRow,
     ide_idle: adw::SpinRow,
     ai_enabled: adw::SwitchRow,
@@ -300,6 +301,7 @@ impl Inner {
         c.worktrees.enabled = self.worktrees_enabled.is_active();
         c.worktrees.idle_days = self.worktrees_idle.value().round() as u64;
         c.app_caches.enabled = self.app_caches_enabled.is_active();
+        c.app_caches.preselect = self.app_caches_preselect.is_active();
         c.ide_versions.enabled = self.ide_enabled.is_active();
         c.ide_versions.idle_days = self.ide_idle.value().round() as u64;
         c.ai_models.enabled = self.ai_enabled.is_active();
@@ -490,6 +492,8 @@ impl SettingsPage {
         );
         let app_caches_enabled = switch("Enabled", config.app_caches.enabled);
         app_caches.add(&app_caches_enabled);
+        let app_caches_preselect = switch("Pre-select in new plans", config.app_caches.preselect);
+        app_caches.add(&app_caches_preselect);
 
         let ide = group(
             "Old IDE versions",
@@ -762,6 +766,7 @@ impl SettingsPage {
             worktrees_enabled,
             worktrees_idle,
             app_caches_enabled,
+            app_caches_preselect,
             ide_enabled,
             ide_idle,
             ai_enabled,

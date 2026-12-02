@@ -227,6 +227,7 @@ fn plan2_every_key_roundtrips() {
     c.worktrees.enabled = false;
     c.worktrees.idle_days = 11;
     c.app_caches.enabled = false;
+    c.app_caches.preselect = true;
     c.docker.enabled = false;
     c.docker.container_days = 12;
     c.docker.build_cache_days = 13;
