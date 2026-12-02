@@ -2,6 +2,7 @@
 //! re-evaluated at apply time, deleting whatever matches the rule *now*.
 
 use anyhow::{Context, anyhow, bail};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use crate::category::{Outcome, ScanCtx, ScanOutput};
 use crate::config::StoreCfg;
 use crate::fsutil::delete::delete_tree;
 use crate::fsutil::measure::{InodeSet, measure, measure_as};
+use crate::fsutil::pool;
 use crate::plan::{Entry, EntryKind, Skip};
 use crate::protect::Protector;
 
@@ -150,9 +152,17 @@ pub fn evaluate_as(
     };
     let cutoff = now.saturating_sub(rule.max_age_days.saturating_mul(86_400) as i64);
 
+    let units = units(&rule.root, root_md.dev(), &rule.unit, prot);
+    // Judged in parallel on private sets; credited to `seen` here, in order.
+    let judged: Vec<Judged> = pool().install(|| {
+        units
+            .par_iter()
+            .map(|unit| judge(unit, glob.as_ref(), cutoff, rule.min_bytes, prot, euid))
+            .collect()
+    });
     let mut out = Evaluated::default();
-    for unit in units(&rule.root, root_md.dev(), &rule.unit, prot) {
-        match judge(&unit, glob.as_ref(), cutoff, rule.min_bytes, prot, euid) {
+    for (unit, judged) in units.into_iter().zip(judged) {
+        match judged {
             // Before the counting measure: a foreign unit never claims inodes in `seen`.
             Judged::Foreign(uid) => out.foreign.push((unit, uid)),
             Judged::Matches { newest_mtime } => {
@@ -393,63 +403,72 @@ pub fn top_matches(rule: &StoreRule, ctx: &ScanCtx, n: usize) -> Vec<Match> {
 
 /// Candidate unit paths under `root` (never symlinks, never across a mount).
 fn units(root: &Path, dev: u64, unit: &Unit, prot: &Protector) -> Vec<PathBuf> {
+    let mut out = pool().install(|| units_below(root, 0, dev, unit, prot));
+    out.sort();
+    out
+}
+
+/// The units at or below `dir` (`depth` below the root); subdirs are
+/// searched in parallel.
+fn units_below(dir: &Path, depth: usize, dev: u64, unit: &Unit, prot: &Protector) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    // (dir, depth of dir below root)
-    let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            // DirEntry::metadata is an lstat.
-            let Ok(md) = entry.metadata() else { continue };
-            if md.file_type().is_symlink() || md.dev() != dev {
-                continue; // another filesystem mounted here is never a unit
+    let mut subdirs = Vec::new();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in rd.flatten() {
+        // DirEntry::metadata is an lstat.
+        let Ok(md) = entry.metadata() else { continue };
+        if md.file_type().is_symlink() || md.dev() != dev {
+            continue; // another filesystem mounted here is never a unit
+        }
+        let p = entry.path();
+        let descend = md.is_dir() && !prot.is_protected(&p);
+        match unit {
+            Unit::Files { recursive } => {
+                if md.is_file() {
+                    out.push(p);
+                } else if *recursive && descend {
+                    subdirs.push(p);
+                }
             }
-            let p = entry.path();
-            let descend = md.is_dir() && !prot.is_protected(&p);
-            match unit {
-                Unit::Files { recursive } => {
-                    if md.is_file() {
-                        out.push(p);
-                    } else if *recursive && descend {
-                        stack.push((p, depth + 1));
-                    }
+            Unit::Depth(n) => {
+                if depth + 1 == *n as usize {
+                    out.push(p);
+                } else if descend {
+                    subdirs.push(p);
                 }
-                Unit::Depth(n) => {
-                    if depth + 1 == *n as usize {
-                        out.push(p);
-                    } else if descend {
-                        stack.push((p, depth + 1));
-                    }
+            }
+            Unit::NameContains(s) => {
+                if !md.is_dir() {
+                    continue;
                 }
-                Unit::NameContains(s) => {
-                    if !md.is_dir() {
-                        continue;
-                    }
-                    if entry.file_name().to_string_lossy().contains(s.as_str()) {
-                        out.push(p);
-                    } else if descend {
-                        stack.push((p, depth + 1));
-                    }
+                if entry.file_name().to_string_lossy().contains(s.as_str()) {
+                    out.push(p);
+                } else if descend {
+                    subdirs.push(p);
                 }
-                Unit::DirsNamed(names) => {
-                    if !md.is_dir() {
-                        continue;
-                    }
-                    if names.iter().any(|n| entry.file_name() == n.as_str()) {
-                        out.push(p);
-                    } else if descend
-                        && depth + 1 < DIRS_NAMED_MAX_DEPTH
-                        && entry.file_name() != DIRS_NAMED_NEVER
-                    {
-                        stack.push((p, depth + 1));
-                    }
+            }
+            Unit::DirsNamed(names) => {
+                if !md.is_dir() {
+                    continue;
+                }
+                if names.iter().any(|n| entry.file_name() == n.as_str()) {
+                    out.push(p);
+                } else if descend
+                    && depth + 1 < DIRS_NAMED_MAX_DEPTH
+                    && entry.file_name() != DIRS_NAMED_NEVER
+                {
+                    subdirs.push(p);
                 }
             }
         }
     }
-    out.sort();
+    let below: Vec<Vec<PathBuf>> = subdirs
+        .par_iter()
+        .map(|d| units_below(d, depth + 1, dev, unit, prot))
+        .collect();
+    out.extend(below.into_iter().flatten());
     out
 }
 

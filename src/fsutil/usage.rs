@@ -7,9 +7,11 @@
 //! equals `measure(root).bytes`.
 
 use anyhow::Context;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::config::Config;
 use crate::fsutil::measure::InodeSet;
@@ -78,17 +80,17 @@ pub fn build(roots: &[PathBuf], exclude: &[PathBuf], min_node: u64, now: i64) ->
         if !md.is_dir() {
             continue; // a symlink, or a plain file: not a root
         }
-        let mut w = Walk {
+        let w = Walk {
             dev: md.dev(),
             exclude,
             min_node,
-            seen: InodeSet::default(),
+            seen: Mutex::new(InodeSet::default()),
         };
         let name = root
             .file_name()
             .map(PathBuf::from)
             .unwrap_or_else(|| root.clone());
-        let node = w.dir(root, name, &md);
+        let node = super::pool().install(|| w.dir(root, name, &md));
         let (fs_total, fs_used) = match rustix::fs::statvfs(root) {
             Ok(v) => (
                 v.f_blocks.saturating_mul(v.f_frsize),
@@ -117,11 +119,11 @@ struct Walk<'a> {
     dev: u64,
     exclude: &'a [PathBuf],
     min_node: u64,
-    seen: InodeSet,
+    seen: Mutex<InodeSet>,
 }
 
 impl Walk<'_> {
-    fn dir(&mut self, path: &Path, name: PathBuf, md: &std::fs::Metadata) -> Node {
+    fn dir(&self, path: &Path, name: PathBuf, md: &std::fs::Metadata) -> Node {
         let mut node = Node {
             name,
             dir: true,
@@ -132,6 +134,7 @@ impl Walk<'_> {
             node.unreadable_owner = Some(md.uid());
             return node;
         };
+        let mut subdirs = Vec::new();
         for entry in rd.flatten() {
             // DirEntry::metadata is an lstat: it never follows symlinks.
             let Ok(cmd) = entry.metadata() else { continue };
@@ -143,31 +146,46 @@ impl Walk<'_> {
                 continue;
             }
             let name = PathBuf::from(entry.file_name());
-            let child = if cmd.is_dir() {
-                self.dir(&cp, name, &cmd)
-            } else {
-                // Only inodes with other links can repeat; the set stays small.
-                let first = cmd.nlink() == 1 || self.seen.insert(cmd.dev(), cmd.ino());
-                let bytes = if first { cmd.blocks() * 512 } else { 0 };
+            if cmd.is_dir() {
+                subdirs.push((cp, name, cmd));
+                continue;
+            }
+            // Only inodes with other links can repeat; the set stays small.
+            let first = cmd.nlink() == 1 || self.seen.lock().unwrap().insert(cmd.dev(), cmd.ino());
+            let bytes = if first { cmd.blocks() * 512 } else { 0 };
+            self.add(
+                &mut node,
                 Node {
                     name,
                     bytes,
                     newest_mtime: cmd.mtime(),
                     ..Node::default()
-                }
-            };
-            node.bytes += child.bytes;
-            node.newest_mtime = node.newest_mtime.max(child.newest_mtime);
-            if child.bytes >= self.min_node || child.unreadable_owner.is_some() {
-                node.children.push(child);
-            } else {
-                node.other_bytes += child.bytes;
-                node.other_count += 1;
-            }
+                },
+            );
+        }
+        // Subtrees are sized in parallel; adding them is order-independent.
+        let kids: Vec<Node> = subdirs
+            .into_par_iter()
+            .map(|(cp, name, cmd)| self.dir(&cp, name, &cmd))
+            .collect();
+        for child in kids {
+            self.add(&mut node, child);
         }
         node.children
             .sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         node
+    }
+
+    /// Adds `child` to `node`, keeping it if big enough or unreadable.
+    fn add(&self, node: &mut Node, child: Node) {
+        node.bytes += child.bytes;
+        node.newest_mtime = node.newest_mtime.max(child.newest_mtime);
+        if child.bytes >= self.min_node || child.unreadable_owner.is_some() {
+            node.children.push(child);
+        } else {
+            node.other_bytes += child.bytes;
+            node.other_count += 1;
+        }
     }
 }
 

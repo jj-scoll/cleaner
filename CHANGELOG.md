@@ -4,6 +4,14 @@ Notable changes to cleaner. The release workflow publishes the section whose
 heading matches the tag (`## v0.2.0 …`) as that release's notes, so add an
 entry here before tagging.
 
+## Unreleased
+
+### Changed
+- The scan reads folders on several threads at once (disk index, artifacts,
+  worktrees, Nix links, toolchain pins, cache stores), so it waits on the
+  disk far less: a full scan took about a quarter of the time in testing.
+  Plans are unchanged: the same entries, in the same order.
+
 ## v0.3.2 - 2026-11-25
 
 ### Added

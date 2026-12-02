@@ -226,6 +226,16 @@ fn tagged_dir_not_descended() {
 }
 
 #[test]
+fn tag_on_a_scan_root_ignored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = tmp.path();
+    tag(h);
+    tagged(&h.join("t"));
+    let out = scan_with(h, Config::default());
+    assert_eq!(titles(&out), vec!["~/t"], "{:?}", out.entries);
+}
+
+#[test]
 fn protected_tag_never_listed() {
     let tmp = tempfile::tempdir().unwrap();
     let h = tmp.path();

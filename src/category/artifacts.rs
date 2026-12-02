@@ -3,7 +3,8 @@
 
 use anyhow::{Context, bail};
 use glob::Pattern;
-use std::collections::{HashMap, HashSet, VecDeque};
+use rayon::prelude::*;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use crate::category::{Category, ScanCtx, ScanOutput, Why};
 use crate::fmt::plural;
 use crate::fsutil::measure::{InodeSet, measure, newest_mtime_excluding};
+use crate::fsutil::{BATCH, pool};
 use crate::plan::{Entry, EntryKind, Skip, Target, fingerprint};
 use crate::protect::Protector;
 
@@ -277,95 +279,112 @@ pub fn discover_all(
             continue;
         }
         let dev = root_md.dev();
-        let mut queue = VecDeque::from([(root.clone(), 0usize)]);
-        while let Some((dir, depth)) = queue.pop_front() {
-            if depth >= 1 && has_cachedir_tag(&dir) {
-                if !deny(&dir)
-                    && let Ok(md) = dir.symlink_metadata()
-                {
-                    claim(&dir, &md, prot, home, &mut claimed, &mut tagged, &mut skips);
-                }
-                continue;
-            }
-            let kids = children(&dir);
-            let mut candidates: Vec<&Child> = Vec::new();
-            let mut unticked_paths: HashSet<&Path> = HashSet::new();
-            let mut python = false;
-            for e in ecos {
-                if !kids.iter().any(|c| matches_any(&e.markers, &c.name)) {
-                    continue;
-                }
-                python |= e.name == "python";
-                for c in &kids {
-                    let ft = c.md.file_type();
-                    if (ft.is_dir() || ft.is_symlink()) && matches_any(&e.artifacts, &c.name) {
-                        if !e.preselect {
-                            unticked_paths.insert(c.path.as_path());
+        // Breadth-first, a level at a time: each batch's dirs are read in
+        // parallel, then handled here in the order a FIFO queue would pop them.
+        let mut level = vec![root.clone()];
+        let mut depth = 0usize;
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            for batch in level.chunks(BATCH) {
+                let listed: Vec<Option<Vec<Child>>> = pool().install(|| {
+                    batch
+                        .par_iter()
+                        .map(|dir| (depth == 0 || !has_cachedir_tag(dir)).then(|| children(dir)))
+                        .collect()
+                });
+                for (dir, listed) in batch.iter().zip(listed) {
+                    let Some(kids) = listed else {
+                        if !deny(dir)
+                            && let Ok(md) = dir.symlink_metadata()
+                        {
+                            claim(dir, &md, prot, home, &mut claimed, &mut tagged, &mut skips);
                         }
-                        if !candidates.iter().any(|k| k.path == c.path) {
-                            candidates.push(c);
+                        continue;
+                    };
+                    let mut candidates: Vec<&Child> = Vec::new();
+                    let mut unticked_paths: HashSet<&Path> = HashSet::new();
+                    let mut python = false;
+                    for e in ecos {
+                        if !kids.iter().any(|c| matches_any(&e.markers, &c.name)) {
+                            continue;
+                        }
+                        python |= e.name == "python";
+                        for c in &kids {
+                            let ft = c.md.file_type();
+                            if (ft.is_dir() || ft.is_symlink())
+                                && matches_any(&e.artifacts, &c.name)
+                            {
+                                if !e.preselect {
+                                    unticked_paths.insert(c.path.as_path());
+                                }
+                                if !candidates.iter().any(|k| k.path == c.path) {
+                                    candidates.push(c);
+                                }
+                            }
                         }
                     }
-                }
-            }
 
-            let mut found = Vec::new();
-            for c in &candidates {
-                if c.md.dev() != dev {
-                    skips.push(skip(&c.path, home, "mount point, not crossed"));
-                    continue;
-                }
-                claim(
-                    &c.path,
-                    &c.md,
-                    prot,
-                    home,
-                    &mut claimed,
-                    &mut found,
-                    &mut skips,
-                );
-            }
-            if python {
-                let not_here: HashSet<&Path> =
-                    candidates.iter().map(|c| c.path.as_path()).collect();
-                find_pycache(
-                    &dir,
-                    dev,
-                    &all_artifacts,
-                    &not_here,
-                    prot,
-                    home,
-                    &mut claimed,
-                    &mut found,
-                    &mut skips,
-                );
-            }
-            if !found.is_empty() {
-                let unticked = found
-                    .iter()
-                    .filter(|f| unticked_paths.contains(f.as_path()))
-                    .cloned()
-                    .collect();
-                projects.push(Project {
-                    dir: dir.clone(),
-                    artifacts: found,
-                    unticked,
-                });
-            }
+                    let mut found = Vec::new();
+                    for c in &candidates {
+                        if c.md.dev() != dev {
+                            skips.push(skip(&c.path, home, "mount point, not crossed"));
+                            continue;
+                        }
+                        claim(
+                            &c.path,
+                            &c.md,
+                            prot,
+                            home,
+                            &mut claimed,
+                            &mut found,
+                            &mut skips,
+                        );
+                    }
+                    if python {
+                        let not_here: HashSet<&Path> =
+                            candidates.iter().map(|c| c.path.as_path()).collect();
+                        find_pycache(
+                            dir,
+                            dev,
+                            &all_artifacts,
+                            &not_here,
+                            prot,
+                            home,
+                            &mut claimed,
+                            &mut found,
+                            &mut skips,
+                        );
+                    }
+                    if !found.is_empty() {
+                        let unticked = found
+                            .iter()
+                            .filter(|f| unticked_paths.contains(f.as_path()))
+                            .cloned()
+                            .collect();
+                        projects.push(Project {
+                            dir: dir.clone(),
+                            artifacts: found,
+                            unticked,
+                        });
+                    }
 
-            if depth >= max_depth {
-                continue;
-            }
-            for c in &kids {
-                let descend = c.md.is_dir() // lstat: false for symlinks
+                    if depth >= max_depth {
+                        continue;
+                    }
+                    for c in &kids {
+                        let descend = c.md.is_dir() // lstat: false for symlinks
                     && c.md.dev() == dev
                     && enters(&c.name, depth)
                     && !candidates.iter().any(|k| k.path == c.path)
                     && !inside_protected(prot, &c.path);
-                if descend {
-                    queue.push_back((c.path.clone(), depth + 1));
+                        if descend {
+                            next.push(c.path.clone());
+                        }
+                    }
                 }
             }
+            level = next;
+            depth += 1;
         }
     }
     Discovery {
@@ -422,23 +441,46 @@ fn find_pycache(
     found: &mut Vec<PathBuf>,
     skips: &mut Vec<Skip>,
 ) {
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for c in children(&d) {
-            if !c.md.is_dir()
-                || c.md.dev() != dev
-                || c.name == ".git"
-                || not_here.contains(c.path.as_path())
-            {
-                continue;
-            }
-            if c.name == PYCACHE {
-                claim(&c.path, &c.md, prot, home, claimed, found, skips);
-            } else if !matches_any(artifact_pats, &c.name) && !inside_protected(prot, &c.path) {
-                stack.push(c.path);
-            }
+    let hits = pool().install(|| pycache_below(dir, dev, artifact_pats, not_here, prot));
+    for c in hits {
+        claim(&c.path, &c.md, prot, home, claimed, found, skips);
+    }
+}
+
+/// The `__pycache__` dirs [`find_pycache`] claims below `dir`, in the order a
+/// one-at-a-time stack walk reaches them: `dir`'s own in `read_dir` order,
+/// then those below its other subdirs, last subdir first. Subdirs are
+/// searched in parallel.
+fn pycache_below(
+    dir: &Path,
+    dev: u64,
+    artifact_pats: &[Pattern],
+    not_here: &HashSet<&Path>,
+    prot: &Protector,
+) -> Vec<Child> {
+    let mut hits = Vec::new();
+    let mut subdirs = Vec::new();
+    for c in children(dir) {
+        if !c.md.is_dir()
+            || c.md.dev() != dev
+            || c.name == ".git"
+            || not_here.contains(c.path.as_path())
+        {
+            continue;
+        }
+        if c.name == PYCACHE {
+            hits.push(c);
+        } else if !matches_any(artifact_pats, &c.name) && !inside_protected(prot, &c.path) {
+            subdirs.push(c.path);
         }
     }
+    let below: Vec<Vec<Child>> = subdirs
+        .par_iter()
+        .rev()
+        .map(|d| pycache_below(d, dev, artifact_pats, not_here, prot))
+        .collect();
+    hits.extend(below.into_iter().flatten());
+    hits
 }
 
 pub struct Artifacts;
