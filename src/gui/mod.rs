@@ -405,7 +405,20 @@ impl App {
         if deleted > 0 {
             body.push_str("\n\nScan again to refresh the plan.");
         }
-        self.alert("Delete with admin rights finished", &body);
+        let d = adw::AlertDialog::new(Some("Delete with admin rights finished"), Some(&body));
+        // Selectable, so it can be copied into a terminal.
+        if let Some(cmds) = crate::admin::fallback_commands(report) {
+            let label = gtk::Label::builder()
+                .label(cmds)
+                .selectable(true)
+                .wrap(true)
+                .xalign(0.0)
+                .css_classes(["monospace"])
+                .build();
+            d.set_extra_child(Some(&label));
+        }
+        d.add_response("close", "Close");
+        d.present(Some(&self.window));
     }
 
     /// What holding will do with each of `plan`'s entries (`None`: holding
