@@ -842,7 +842,7 @@ fn select_older_ticks_exactly_old_shown_rows() {
         vec![],
         vec![],
     ));
-    m.select_older(&Filter::category("trash"), false, 90, NOW);
+    m.select_older(&Filter::category("trash"), 90, NOW);
     let on = |id: &str| m.is_selected(id);
     assert!(on("trash:old") && on("trash:edge"), "old rows ticked");
     assert!(
@@ -851,7 +851,10 @@ fn select_older_ticks_exactly_old_shown_rows() {
     );
     assert!(!on("trash:noage"), "no age, no tick");
     assert!(!on("docker:hidden"), "other category untouched");
-    assert!(on("trash:small"), "closed tail untouched");
+    assert!(
+        !on("trash:small"),
+        "young small row unticked though folded: Clean counts it"
+    );
 }
 
 #[test]
@@ -868,7 +871,7 @@ fn select_older_respects_search() {
         search: "TRASH:A".into(),
         ..Filter::default()
     };
-    m.select_older(&f, false, 90, NOW);
+    m.select_older(&f, 90, NOW);
     assert!(m.is_selected("trash:a"));
     assert!(!m.is_selected("trash:b"), "hidden by search: untouched");
 }

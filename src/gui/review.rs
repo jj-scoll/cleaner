@@ -608,8 +608,7 @@ fn older_menu(i: &Rc<Inner>) -> gtk::MenuButton {
         b.connect_clicked(move |_| {
             let Some(i) = w.upgrade() else { return };
             let f = i.filter.borrow().clone();
-            let open = i.tail_open();
-            i.model.borrow_mut().select_older(&f, open, days, i.now);
+            i.model.borrow_mut().select_older(&f, days, i.now);
             if let Some(p) = p.upgrade() {
                 p.popdown();
             }

@@ -534,12 +534,14 @@ impl ReviewModel {
         }
     }
 
-    /// Selects exactly the entries on screen for `f` last touched at least
-    /// `days` whole days before `now`, deselecting the others on screen
-    /// (those with no age too). Entries off screen keep their state.
-    pub fn select_older(&mut self, f: &Filter, tail_open: bool, days: i64, now: i64) {
+    /// Selects exactly the entries `f` matches that were last touched at
+    /// least `days` whole days before `now`, and deselects the others it
+    /// matches (those with no age too). Folded small entries count, as they
+    /// do for Clean, so Clean then removes only old entries. Entries `f`
+    /// hides keep their state.
+    pub fn select_older(&mut self, f: &Filter, days: i64, now: i64) {
         let picks: Vec<(String, bool)> = self
-            .shown(f, tail_open)
+            .shown(f, true)
             .map(|e| {
                 let old = last_touched(e).is_some_and(|t| (now - t).max(0) / 86_400 >= days);
                 (e.id.clone(), old)
