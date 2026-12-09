@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.7.1 - 2026-12-09
+
 ### Fixed
 
 - A `[[user_rules]]` folder outside your home no longer offers another
