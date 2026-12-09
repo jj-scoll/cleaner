@@ -79,6 +79,16 @@ impl Entry {
         self.category == crate::category::large_old::ID
     }
 
+    /// The folders and files deleting this entry removes: an item's targets
+    /// or a store rule's root. Objects and operations have none.
+    pub fn paths(&self) -> Vec<&Path> {
+        match &self.kind {
+            EntryKind::Item { targets } => targets.iter().map(|t| t.path.as_path()).collect(),
+            EntryKind::StoreRule { rule } => vec![rule.root.as_path()],
+            EntryKind::Object { .. } | EntryKind::Operation { .. } => Vec::new(),
+        }
+    }
+
     /// Whether `bytes` is a plan-time estimate rather than an exact size:
     /// store rules, tool operations, and Nix closure sizes (DECISION D5).
     pub fn is_estimate(&self) -> bool {
@@ -111,6 +121,34 @@ pub struct Skip {
     pub reason: String,
 }
 
+/// For each of `entries`, whether it lies wholly inside another of them (an
+/// artifacts folder under a large-and-old folder): deleting the outer one
+/// deletes it. Of two on the same path, the later one is inside.
+pub fn nested(entries: &[&Entry]) -> Vec<bool> {
+    let paths: Vec<Vec<&Path>> = entries.iter().map(|e| e.paths()).collect();
+    let inside = |i: usize, p: &Path| {
+        paths.iter().enumerate().any(|(j, outer)| {
+            j != i && outer.iter().any(|o| p.starts_with(o) && (p != *o || j < i))
+        })
+    };
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, ps)| !ps.is_empty() && ps.iter().all(|p| inside(i, p)))
+        .collect()
+}
+
+/// What deleting `entries` frees: one [`nested`] in another counts once.
+pub fn ticked_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
+    let entries: Vec<&Entry> = entries.into_iter().collect();
+    entries
+        .iter()
+        .zip(nested(&entries))
+        .filter(|(_, inside)| !inside)
+        .map(|(e, _)| e.bytes)
+        .sum()
+}
+
 /// A path the scan would offer but for files in it owned by another user
 /// (`uid`: root after `sudo`, a rootless container's uid). It is also in
 /// `skipped`; only an admin-rights delete (`crate::admin`) can remove it.
@@ -119,6 +157,10 @@ pub struct NeedsAdmin {
     pub category: String,
     pub path: PathBuf,
     pub uid: u32,
+    /// Size measured at scan time, logged once root's `rm` removes it.
+    /// Plans saved before it existed load as 0.
+    #[serde(default)]
+    pub bytes: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -141,12 +183,9 @@ impl Plan {
             .to_string()
     }
 
+    /// Bytes of the ticked entries; see [`ticked_bytes`].
     pub fn selected_bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .filter(|e| e.selected)
-            .map(|e| e.bytes)
-            .sum()
+        ticked_bytes(self.entries.iter().filter(|e| e.selected))
     }
 
     /// Writes `<plans_dir>/<id>.json` (via a temp file and rename), then

@@ -23,6 +23,9 @@ const RM_FLAGS: [&str; 3] = ["-rf", "--one-file-system", "--"];
 /// The category whose items are git worktrees.
 const WORKTREES: &str = "worktrees";
 
+/// User rules can point anywhere; their rows are never deleted as root.
+const USER_RULES: &str = "user_rules";
+
 pub struct AdminReport {
     pub run_id: String,
     /// One per item, in order.
@@ -32,6 +35,9 @@ pub struct AdminReport {
 /// Why `n` must not go to root's `rm` now, or else the repo to run `git
 /// worktree prune` in afterwards (worktrees only).
 fn check(n: &NeedsAdmin, ctx: &Ctx) -> Result<Option<PathBuf>, String> {
+    if n.category == USER_RULES {
+        return Err("a user rule's files are never deleted with admin rights".into());
+    }
     let worktree = n.category == WORKTREES;
     if let Some(why) = refusal(&n.path, worktree, ctx) {
         return Err(why);
@@ -52,6 +58,33 @@ pub fn worktree_repo(wt: &Path) -> Result<PathBuf, String> {
     )?;
     std::fs::canonicalize(&repo)
         .map_err(|e| format!("its repository {} can't be found: {e}", repo.display()))
+}
+
+/// Swap files: active ones from `/proc/swaps` text, configured ones from
+/// `/etc/fstab` text (a swapfile that is off is no longer kernel-locked).
+pub fn swap_paths(proc_swaps: &str, fstab: &str) -> Vec<PathBuf> {
+    // Both files write a space in a path as `\040`.
+    let path = |f: &str| PathBuf::from(f.replace("\\040", " "));
+    let active = proc_swaps.lines().skip(1).filter_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.get(1) == Some(&"file")).then(|| path(f[0]))
+    });
+    let configured = fstab.lines().filter_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let file = f
+            .first()
+            .is_some_and(|s| s.starts_with('/') && !s.starts_with("/dev/"));
+        (file && f.get(2) == Some(&"swap")).then(|| path(f[0]))
+    });
+    let mut all: Vec<PathBuf> = active.chain(configured).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// Whether deleting `path` would delete one of `swaps`.
+pub fn touches_swap(path: &Path, swaps: &[PathBuf]) -> bool {
+    swaps.iter().any(|s| s.starts_with(path))
 }
 
 /// Why `path` must not go to root's `rm` now, if anything.
@@ -75,6 +108,10 @@ fn refusal(path: &Path, worktree: bool, ctx: &Ctx) -> Option<String> {
     }
     if ctx.protector.is_protected(path) {
         return Some("protected".into());
+    }
+    let read = |f: &str| std::fs::read_to_string(f).unwrap_or_default();
+    if touches_swap(path, &swap_paths(&read("/proc/swaps"), &read("/etc/fstab"))) {
+        return Some("is or holds a swap file".into());
     }
     // A worktree is its own repo root: only an enclosing repo can track it.
     let repo = if worktree {
@@ -117,7 +154,7 @@ pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<
             *o = Some(match &ran {
                 Err(o) => o.clone(),
                 Ok(_) if !n.path.exists() => Outcome::Deleted {
-                    bytes: 0,
+                    bytes: n.bytes,
                     failures: Vec::new(),
                 },
                 Ok(why) => Outcome::Failed { error: why.clone() },
@@ -144,6 +181,10 @@ pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<
         .iter()
         .enumerate()
         .map(|(i, (n, o))| {
+            let bytes = match o {
+                Outcome::Deleted { bytes, .. } => *bytes,
+                _ => 0,
+            };
             let (word, detail) = match o {
                 Outcome::Deleted { failures, .. } => (
                     "deleted",
@@ -164,7 +205,7 @@ pub fn delete(ctx: &Ctx, plan_id: &str, items: &[NeedsAdmin]) -> anyhow::Result<
                 category: n.category.clone(),
                 title: n.path.display().to_string(),
                 outcome: word.into(),
-                bytes: 0,
+                bytes,
                 detail,
             }
         })

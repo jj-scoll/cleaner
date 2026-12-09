@@ -149,7 +149,9 @@ fn evaluate_matches_a_sequential_reference_for_every_unit_kind() {
             assert!(other.matches.is_empty(), "{unit:?}");
             let want_foreign: Vec<(PathBuf, u32)> =
                 want_units.iter().map(|u| (u.clone(), my_uid())).collect();
-            assert_eq!(other.foreign, want_foreign, "{unit:?}");
+            let foreign: Vec<(PathBuf, u32)> =
+                other.foreign.into_iter().map(|(p, u, _)| (p, u)).collect();
+            assert_eq!(foreign, want_foreign, "{unit:?}");
         }
     }
 }

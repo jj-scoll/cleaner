@@ -660,11 +660,13 @@ fn review_admin_button() {
             category: "artifacts".into(),
             path: "/w/a/.terragrunt-cache".into(),
             uid: 0,
+            bytes: 0,
         },
         cleaner::plan::NeedsAdmin {
             category: "caches".into(),
             path: "/w/c".into(),
             uid: 232_071,
+            bytes: 0,
         },
     ];
     let m = model(p);

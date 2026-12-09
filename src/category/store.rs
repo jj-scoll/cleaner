@@ -84,11 +84,12 @@ pub struct Match {
 }
 
 /// What `evaluate_as` found: the matching units, and the units that would
-/// match but hold files owned by another uid (with the first such uid).
+/// match but hold files owned by another uid (with the first such uid and
+/// the unit's size as you can see it).
 #[derive(Debug, Default)]
 pub struct Evaluated {
     pub matches: Vec<Match>,
-    pub foreign: Vec<(PathBuf, u32)>,
+    pub foreign: Vec<(PathBuf, u32, u64)>,
 }
 
 /// Why a store root with foreign-owned units is not offered.
@@ -109,7 +110,7 @@ pub fn foreign_skip(
     found: &Evaluated,
     home: &Path,
 ) -> Option<Skip> {
-    let (_, uid) = found.foreign.first()?;
+    let (_, uid, _) = found.foreign.first()?;
     Some(Skip {
         category: category.into(),
         title: crate::paths::tilde(&rule.root, home),
@@ -125,10 +126,11 @@ pub fn needs_admin<'a>(
     found
         .foreign
         .iter()
-        .map(move |(path, uid)| crate::plan::NeedsAdmin {
+        .map(move |(path, uid, bytes)| crate::plan::NeedsAdmin {
             category: category.into(),
             path: path.clone(),
             uid: *uid,
+            bytes: *bytes,
         })
 }
 
@@ -179,7 +181,7 @@ pub fn evaluate_as(
     for (unit, judged) in units.into_iter().zip(judged) {
         match judged {
             // Before the counting measure: a foreign unit never claims inodes in `seen`.
-            Judged::Foreign(uid) => out.foreign.push((unit, uid)),
+            Judged::Foreign { uid, bytes } => out.foreign.push((unit, uid, bytes)),
             Judged::Matches { newest_mtime } => {
                 let Ok(counted) = measure(&unit, seen) else {
                     continue;
@@ -210,8 +212,12 @@ pub enum Judged {
     TooSmall {
         bytes: u64,
     },
-    /// Holds a file owned by this uid (the first one found).
-    Foreign(u32),
+    /// Holds a file owned by this uid (the first one found); `bytes` as
+    /// you can see them.
+    Foreign {
+        uid: u32,
+        bytes: u64,
+    },
     Tracked,
     Matches {
         newest_mtime: i64,
@@ -253,7 +259,10 @@ fn judge(
     }
     // Before the git check.
     if m.foreign > 0 {
-        return Judged::Foreign(m.foreign_uid.unwrap_or(0));
+        return Judged::Foreign {
+            uid: m.foreign_uid.unwrap_or(0),
+            bytes: m.bytes,
+        };
     }
     // §6.3, checked last: it spawns git for units inside a repo.
     if crate::git::repo_root(unit).is_some_and(|repo| crate::git::is_tracked(&repo, unit)) {
@@ -314,7 +323,7 @@ pub fn explain_rule(rule: &StoreRule, path: &Path, ctx: &ScanCtx) -> Option<crat
                 "store root of the rule \"{what}\"; {} matching now",
                 plural(found.matches.len(), "unit")
             ))
-        } else if let Some((_, uid)) = found.foreign.first() {
+        } else if let Some((_, uid, _)) = found.foreign.first() {
             Why::NearMiss(foreign_reason(*uid))
         } else {
             Why::NearMiss(format!(
@@ -363,7 +372,7 @@ pub fn explain_rule(rule: &StoreRule, path: &Path, ctx: &ScanCtx) -> Option<crat
             crate::fmt::human_bytes(bytes),
             crate::fmt::human_bytes(rule.min_bytes.unwrap_or(0))
         )),
-        Judged::Foreign(uid) => Why::NearMiss(foreign_reason(uid)),
+        Judged::Foreign { uid, .. } => Why::NearMiss(foreign_reason(uid)),
         Judged::Tracked => Why::NearMiss("tracked in git".into()),
         Judged::Matches { .. } => Why::Match(format!("matches the rule \"{what}\"")),
     };

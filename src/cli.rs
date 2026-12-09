@@ -453,7 +453,7 @@ fn cmd_apply(id: Option<String>, only: &[String], yes: bool) -> anyhow::Result<i
         println!("Nothing selected to apply.");
         return Ok(0);
     }
-    let total: u64 = chosen.iter().map(|e| e.bytes).sum();
+    let total = cleaner::plan::ticked_bytes(chosen.iter().copied());
     println!("Plan {} (created {})", plan.id, local_time(plan.created));
     let preview = cleaner::hold::preview(&plan, &paths.hold_dir, &config.hold);
     if let Some(p) = &preview {

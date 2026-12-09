@@ -802,7 +802,7 @@ impl ReviewModel {
     }
 
     pub fn selected_bytes(&self, filter: &Filter) -> u64 {
-        self.chosen(filter).map(|e| e.bytes).sum()
+        crate::plan::ticked_bytes(self.chosen(filter))
     }
 
     /// "Clean selected ({bytes})"

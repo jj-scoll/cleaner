@@ -272,7 +272,8 @@ pub fn apply_plan(
     apply_plan_with(ctx, cats, plan, ids, &mut |_| {})
 }
 
-/// Applies the plan entries named by `ids` (in plan order) while holding the
+/// Applies the plan entries named by `ids` (in plan order, but an entry
+/// inside another chosen one after it) while holding the
 /// run lock. Every id must name a plan entry, checked before anything is
 /// deleted. Each entry goes to its category's `apply`; an entry whose
 /// category isn't enabled now is skipped. Appends one log line per entry.
@@ -305,11 +306,18 @@ pub fn apply_plan_with(
 
     let sc = ctx.scan_ctx();
     let mut results = Vec::new();
-    let chosen: Vec<&Entry> = plan
+    let mut chosen: Vec<&Entry> = plan
         .entries
         .iter()
         .filter(|e| ids.contains(&e.id))
         .collect();
+    // Outer folders first: deleting an entry inside one first would change
+    // its fingerprint and leave it "changed since plan". The inner entry
+    // then finds itself gone, or still runs if the outer one was skipped.
+    let inside = crate::plan::nested(&chosen);
+    let mut order: Vec<usize> = (0..chosen.len()).collect();
+    order.sort_by_key(|&i| inside[i]);
+    chosen = order.into_iter().map(|i| chosen[i]).collect();
     let total = chosen.len();
     for (done, entry) in chosen.into_iter().enumerate() {
         progress(Progress {

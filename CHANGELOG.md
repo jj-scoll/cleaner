@@ -7,6 +7,22 @@ published as its release notes.
 
 ## Unreleased
 
+### Fixed
+
+- A `[[user_rules]]` folder outside your home no longer offers another
+  user's files for "Delete with admin rights". A rule on `/storage` listed
+  root's 16 GB `/storage/swapfile` there, and root's `rm` was refused only
+  because the swap was on. Such files stay skipped with their reason, and
+  admin rows for user rules in older plans are refused. Root's `rm` also
+  refuses any swap file, active (`/proc/swaps`) or configured
+  (`/etc/fstab`), and any folder holding one.
+- Admin-rights deletes log the size measured at scan time, so `cleaner
+  stats` counts them. They logged 0 bytes before.
+- Ticking a large-and-old folder and an entry inside it no longer counts the
+  inner one twice in the Delete total, `cleaner show` and `apply`. Apply now
+  deletes the outer folder first. Before, the inner entry went first, which
+  changed the outer folder, so it was skipped as "changed since plan".
+
 ## v0.7.0 - 2026-12-09
 
 ### Added

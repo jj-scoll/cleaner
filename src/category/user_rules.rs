@@ -13,14 +13,19 @@ impl Category for UserRules {
     }
 
     fn scan(&self, ctx: &ScanCtx, seen: &mut InodeSet) -> anyhow::Result<ScanOutput> {
-        Ok(scan_stores(
+        let mut out = scan_stores(
             self.id(),
             &ctx.config.user_rules,
             ctx,
             seen,
             &|n, days| format!("{} older than {}", plural(n, "file"), plural(days, "day")),
             &|_| false,
-        ))
+        );
+        // A rule can point anywhere (`/storage`): another user's file there
+        // is theirs, not a `sudo` leftover. It stays a plain skip, never
+        // offered to root's rm (`crate::admin` refuses old plans' rows too).
+        out.needs_admin.clear();
+        Ok(out)
     }
 
     fn explain(&self, path: &std::path::Path, ctx: &ScanCtx) -> Option<crate::category::Why> {

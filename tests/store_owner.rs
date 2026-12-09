@@ -78,8 +78,13 @@ fn foreign_unit_is_not_a_match() {
     assert!(own.foreign.is_empty());
     let other = evaluate_as(&r, now(), &prot, &mut InodeSet::default(), my_uid() + 1);
     assert!(other.matches.is_empty());
+    let foreign: Vec<_> = other
+        .foreign
+        .iter()
+        .map(|(p, u, _)| (p.clone(), *u))
+        .collect();
     assert_eq!(
-        other.foreign,
+        foreign,
         vec![(f.root.join("a"), my_uid()), (f.root.join("b"), my_uid())]
     );
 }
@@ -186,4 +191,65 @@ fn app_cache_foreign_dir_is_skip() {
     assert_eq!(out.skipped[0].category, "app_caches");
     assert_eq!(out.skipped[0].title, "~/.config/google-chrome");
     assert_eq!(out.skipped[0].reason, foreign_reason(my_uid()));
+}
+
+/// A user rule can point anywhere (`/storage`): root owning a file there is
+/// not a `sudo` leftover, so it is skipped and never offered to root's rm.
+#[test]
+fn user_rules_never_offer_admin_delete() {
+    let f = fx(40);
+    let config = Config {
+        user_rules: vec![StoreCfg {
+            path: f.root.display().to_string(),
+            max_age_days: 30,
+            unit: "depth:1".into(),
+            glob: None,
+            min_bytes: None,
+        }],
+        ..Config::default()
+    };
+    let protector = Protector::new(&f.home, &config.protect);
+    let tools = FakeRunner::new();
+    let ctx = ScanCtx {
+        home: &f.home,
+        now: now(),
+        config: &config,
+        protector: &protector,
+        tools: &tools,
+        euid: my_uid() + 1,
+        usage: None,
+        hold: None,
+    };
+    let out = cleaner::category::user_rules::UserRules
+        .scan(&ctx, &mut InodeSet::default())
+        .unwrap();
+    assert!(out.entries.is_empty());
+    assert_eq!(out.skipped.len(), 1, "{:?}", out.skipped);
+    assert!(out.needs_admin.is_empty(), "{:?}", out.needs_admin);
+}
+
+/// Caches still offer foreign units for an admin delete, with their size.
+#[test]
+fn store_needs_admin_carries_scan_size() {
+    let f = fx(40);
+    let cfg = StoreCfg {
+        path: f.root.display().to_string(),
+        max_age_days: 30,
+        unit: "depth:1".into(),
+        glob: None,
+        min_bytes: None,
+    };
+    let out = with_ctx(&f.home, my_uid() + 1, |ctx| {
+        scan_stores(
+            "caches",
+            &[cfg],
+            ctx,
+            &mut InodeSet::default(),
+            &|n, d| format!("{n} {d}"),
+            &|_| false,
+        )
+    });
+    let sizes: Vec<u64> = out.needs_admin.iter().map(|n| n.bytes).collect();
+    assert_eq!(out.needs_admin.len(), 2, "{:?}", out.needs_admin);
+    assert!(sizes.iter().all(|b| *b >= 1000), "{sizes:?}");
 }
