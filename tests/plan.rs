@@ -394,3 +394,22 @@ fn apply_default_refuses_new_kinds() {
         other => panic!("expected Skipped, got {other:?}"),
     }
 }
+
+/// A ticked folder and a ticked entry inside it (a large-and-old folder over
+/// an artifacts folder) free the folder's bytes once.
+#[test]
+fn selected_bytes_counts_nested_entries_once() {
+    let plan = plan_with(
+        "x",
+        vec![
+            item("/a/b".into(), 40, true),
+            item("/a".into(), 100, true),
+            item("/ab".into(), 3, true),
+            item("/d".into(), 50, false),
+            item("/d/e".into(), 5, true),
+            item("/c".into(), 7, true),
+            item("/c".into(), 7, true),
+        ],
+    );
+    assert_eq!(plan.selected_bytes(), 100 + 3 + 5 + 7);
+}

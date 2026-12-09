@@ -343,7 +343,7 @@ impl Worktrees {
         // git can't remove another user's files; it fails partway instead.
         let bytes = match measure_owned(wt, seen, ctx.euid) {
             Ok(m) => m.bytes,
-            Err((reason, uid)) => return refuse(out, skip(title, &reason), wt, uid),
+            Err((reason, foreign)) => return refuse(out, skip(title, &reason), wt, foreign),
         };
         let (selected, note) = if ignored.is_empty() {
             (merged && is_idle, None)
@@ -394,7 +394,7 @@ impl Worktrees {
         }
         let m = match measure_owned(dir, seen, ctx.euid) {
             Ok(m) => m,
-            Err((reason, uid)) => return refuse(out, skip(title, &reason), dir, uid),
+            Err((reason, foreign)) => return refuse(out, skip(title, &reason), dir, foreign),
         };
         let fp = match fingerprint(dir) {
             Ok(fp) => fp,

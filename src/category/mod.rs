@@ -119,20 +119,24 @@ pub trait Category {
     }
 }
 
-/// Measures `path` as `euid`. `Err((reason, uid))` if it can't be deleted as
-/// you: files owned by another `uid` (root after `sudo`, a rootless
+/// Another user's files in a path: their `uid` and the path's size as you
+/// can see it.
+pub type Foreign = (u32, u64);
+
+/// Measures `path` as `euid`. `Err((reason, foreign))` if it can't be
+/// deleted as you: files owned by another uid (root after `sudo`, a rootless
 /// container's uid), checked first so the owner is named, or unreadable dirs
-/// (`uid` `None`).
+/// (`foreign` `None`).
 pub fn measure_owned(
     path: &Path,
     seen: &mut InodeSet,
     euid: u32,
-) -> Result<crate::fsutil::measure::Measure, (String, Option<u32>)> {
+) -> Result<crate::fsutil::measure::Measure, (String, Option<Foreign>)> {
     let m = crate::fsutil::measure::measure_as(path, seen, euid)
         .map_err(|e| (format!("cannot measure: {e}"), None))?;
     if m.foreign > 0 {
         let uid = m.foreign_uid.unwrap_or(0);
-        return Err((store::foreign_reason(uid), Some(uid)));
+        return Err((store::foreign_reason(uid), Some((uid, m.bytes))));
     }
     if m.errors > 0 {
         return Err(("partly unreadable".into(), None));
@@ -140,14 +144,15 @@ pub fn measure_owned(
     Ok(m)
 }
 
-/// Records why `path` isn't offered; a foreign `uid` also lists it for an
+/// Records why `path` isn't offered; `foreign` files also list it for an
 /// admin-rights delete under the skip's category.
-pub fn refuse(out: &mut ScanOutput, skip: Skip, path: &Path, uid: Option<u32>) {
-    if let Some(uid) = uid {
+pub fn refuse(out: &mut ScanOutput, skip: Skip, path: &Path, foreign: Option<Foreign>) {
+    if let Some((uid, bytes)) = foreign {
         out.needs_admin.push(crate::plan::NeedsAdmin {
             category: skip.category.clone(),
             path: path.to_path_buf(),
             uid,
+            bytes,
         });
     }
     out.skipped.push(skip);

@@ -30,6 +30,7 @@ fn item(path: PathBuf) -> NeedsAdmin {
         category: "artifacts".into(),
         path,
         uid: 0,
+        bytes: 0,
     }
 }
 
@@ -286,6 +287,7 @@ fn wt_item(path: PathBuf) -> NeedsAdmin {
         category: "worktrees".into(),
         path,
         uid: 0,
+        bytes: 0,
     }
 }
 
@@ -435,4 +437,83 @@ fn sudo_command_quotes_paths() {
         cmd,
         r"sudo rm -rf --one-file-system -- /a/plain '/b/with space' '/c/it'\''s'"
     );
+}
+
+/// Rows from older plans: a user rule is never deleted as root.
+#[test]
+fn user_rule_rows_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    mkfile(&h.join("storage/old.iso"), 10);
+    let tools = Arc::new(fake().respond("pkexec", ok_out("")));
+    let ctx = ctx_with(h, tools.clone());
+    let mut n = item(h.join("storage/old.iso"));
+    n.category = "user_rules".into();
+    let report = delete(&ctx, "p1", &[n]).unwrap();
+    match &report.results[..] {
+        [(_, Outcome::Skipped { reason })] => assert!(reason.contains("user rule"), "{reason}"),
+        other => panic!("{other:?}"),
+    }
+    assert!(tools.calls().is_empty(), "{:?}", tools.calls());
+    assert!(h.join("storage/old.iso").exists());
+}
+
+#[test]
+fn deleted_rows_log_their_scan_size() {
+    let tmp = tempfile::tempdir().unwrap();
+    let h = &tmp.path().canonicalize().unwrap();
+    mkfile(&h.join("a/.terragrunt-cache/x"), 10);
+    let ctx = ctx_with(h, Arc::new(RmRunner));
+    let mut n = item(h.join("a/.terragrunt-cache"));
+    n.bytes = 4096;
+    let report = delete(&ctx, "p1", &[n]).unwrap();
+    assert!(
+        matches!(
+            report.results[..],
+            [(_, Outcome::Deleted { bytes: 4096, .. })]
+        ),
+        "{:?}",
+        report.results
+    );
+    let log = std::fs::read_to_string(&ctx.paths.log_file).unwrap();
+    assert!(log.contains("\"bytes\":4096"), "{log}");
+}
+
+#[test]
+fn swap_paths_reads_active_and_configured_swap() {
+    let proc_swaps = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n\
+/dev/dm-4                               partition\t9227260\t\t0\t\t5\n\
+/storage/swapfile                       file\t\t16777212\t12897280\t10\n";
+    let fstab = "# comment\n\
+/dev/disk/by-uuid/abc / ext4 defaults 0 1\n\
+/var/swap\tnone\tswap\tdefaults\t0 0\n\
+/storage/swapfile none swap defaults 0 0\n\
+UUID=1234 none swap sw 0 0\n";
+    let mut got = cleaner::admin::swap_paths(proc_swaps, fstab);
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            PathBuf::from("/storage/swapfile"),
+            PathBuf::from("/var/swap")
+        ]
+    );
+}
+
+#[test]
+fn swap_files_are_refused() {
+    let swaps = [PathBuf::from("/storage/swapfile")];
+    assert!(cleaner::admin::touches_swap(
+        Path::new("/storage/swapfile"),
+        &swaps
+    ));
+    assert!(cleaner::admin::touches_swap(Path::new("/storage"), &swaps));
+    assert!(!cleaner::admin::touches_swap(
+        Path::new("/storage/iso"),
+        &swaps
+    ));
+    assert!(!cleaner::admin::touches_swap(
+        Path::new("/storage/swapfile2"),
+        &swaps
+    ));
 }

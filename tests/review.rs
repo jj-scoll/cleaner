@@ -59,6 +59,7 @@ fn admin_confirm_names_owner_and_path() {
             category: "artifacts".into(),
             path: format!("/home/x/w{k}/.terragrunt-cache").into(),
             uid: if k == 1 { 232_071 } else { 0 },
+            bytes: 0,
         })
         .collect();
     let mut m = ReviewModel::new(p);

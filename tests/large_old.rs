@@ -435,3 +435,85 @@ fn explain_says_tick_by_hand_or_repo() {
         "{rule}"
     );
 }
+
+/// A ticked large-and-old folder with a ticked artifacts folder inside it:
+/// the inner entry used to go first (plan order), bump the outer folder's
+/// mtime, and leave it skipped as "changed since plan".
+#[test]
+fn ticked_folder_with_ticked_entry_inside_is_deleted() {
+    use cleaner::engine::{Ctx, apply_plan, registry};
+    use cleaner::plan::{Plan, Target, fingerprint};
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path();
+    let big = home.join("big");
+    let inner = big.join("proj/target");
+    mkfile(&inner.join("x"), 2000);
+    mkfile(&big.join("data"), 1000);
+    for p in [
+        inner.join("x"),
+        inner.clone(),
+        big.join("proj"),
+        big.join("data"),
+        big.clone(),
+    ] {
+        set_age(&p, 400);
+    }
+    let entry = |id: &str, category: &str, path: &Path, bytes| Entry {
+        id: id.into(),
+        category: category.into(),
+        title: path.display().to_string(),
+        kind: EntryKind::Item {
+            targets: vec![Target {
+                path: path.to_path_buf(),
+                fp: fingerprint(path).unwrap(),
+            }],
+        },
+        bytes,
+        reason: String::new(),
+        selected: true,
+        permanent: false,
+        note: None,
+        last_active: None,
+    };
+    let plan = Plan {
+        id: "20261209T000000Z".into(),
+        created: now(),
+        entries: vec![
+            entry("artifacts:0", "artifacts", &inner, 2000),
+            entry(
+                "idle_folders:0",
+                cleaner::category::large_old::ID,
+                &big,
+                3000,
+            ),
+        ],
+        skipped: vec![],
+        report_only: vec![],
+        needs_admin: vec![],
+    };
+    let mut config = Config::default();
+    config.docker.enabled = false;
+    config.nix.enabled = false;
+    let ctx = Ctx {
+        paths: cleaner::paths::Paths::for_home(home),
+        config,
+        protector: Protector::new(home, &[]),
+        now: now(),
+        tools: std::sync::Arc::new(common::FakeRunner::new()),
+        usage: None,
+    };
+    let ids = ["artifacts:0".to_string(), "idle_folders:0".to_string()];
+    let report = apply_plan(&ctx, &registry(&ctx.config), &plan, &ids).unwrap();
+    let outer = &report
+        .results
+        .iter()
+        .find(|(i, _)| i == "idle_folders:0")
+        .unwrap()
+        .1;
+    assert!(
+        matches!(outer, cleaner::category::Outcome::Deleted { .. }),
+        "{:?}",
+        report.results
+    );
+    assert!(!big.exists());
+}

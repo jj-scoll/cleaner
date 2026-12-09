@@ -229,16 +229,24 @@ fn measure_owned(
     path: &Path,
     seen: &mut InodeSet,
     euid: u32,
-) -> Result<(crate::fsutil::measure::Measure, crate::plan::Fingerprint), (String, Option<u32>)> {
+) -> Result<
+    (crate::fsutil::measure::Measure, crate::plan::Fingerprint),
+    (String, Option<crate::category::Foreign>),
+> {
     let m = crate::category::measure_owned(path, seen, euid)?;
     let fp = fingerprint(path).map_err(|e| (format!("cannot fingerprint: {e}"), None))?;
     Ok((m, fp))
 }
 
-/// Records why `path` isn't offered; a foreign `uid` also lists it for an
+/// Records why `path` isn't offered; `foreign` files also list it for an
 /// admin-rights delete.
-fn refuse(out: &mut ScanOutput, path: &Path, home: &Path, (reason, uid): (String, Option<u32>)) {
-    crate::category::refuse(out, skip(path, home, &reason), path, uid);
+fn refuse(
+    out: &mut ScanOutput,
+    path: &Path,
+    home: &Path,
+    (reason, foreign): (String, Option<crate::category::Foreign>),
+) {
+    crate::category::refuse(out, skip(path, home, &reason), path, foreign);
 }
 
 /// True if `dir` is at or inside a protected path, so the walk must not
