@@ -177,6 +177,13 @@ pub fn is_ancestor(repo: &Path, commit: &str, of: &str) -> bool {
     stdout(repo, &["merge-base", "--is-ancestor", commit, of]).is_some()
 }
 
+/// True if `commit` and all its history are on remote-tracking branches, as
+/// of the last fetch; any failure → false.
+pub fn all_on_remote(repo: &Path, commit: &str) -> bool {
+    stdout(repo, &["rev-list", "--count", commit, "--not", "--remotes"])
+        .is_some_and(|s| s.trim() == "0")
+}
+
 /// True if `refs/heads/<branch>`'s upstream is `[gone]`.
 pub fn upstream_gone(repo: &Path, branch: &str) -> bool {
     let r = format!("refs/heads/{branch}");

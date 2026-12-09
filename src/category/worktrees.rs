@@ -1,7 +1,8 @@
 //! Finished worktrees (spec §5.2b): linked git worktrees that are clean and
 //! whose branch is merged into the default branch (or whose upstream is
-//! gone), removed with `git worktree remove`; plus orphaned worktree dirs
-//! git no longer lists, removed with our own deleter.
+//! gone), removed with `git worktree remove`; clean unmerged ones whose every
+//! commit is on a remote, listed once idle but never pre-selected; plus
+//! orphaned worktree dirs git no longer lists, removed with our own deleter.
 
 use glob::Pattern;
 use std::ffi::OsStr;
@@ -65,19 +66,37 @@ fn finished(main: &Path, branch: Option<&str>, head: &str) -> Option<String> {
     }
 }
 
+/// Why an unfinished worktree can still go: every commit of `head` is on a
+/// remote-tracking branch (as of the last fetch, D7). Never the trunk.
+fn pushed(main: &Path, branch: Option<&str>, head: &str) -> Option<String> {
+    if let Some(b) = branch {
+        let default = git::default_branch(main)?;
+        if b == default.rsplit('/').next().unwrap_or(&default) {
+            return None;
+        }
+    }
+    git::all_on_remote(main, head).then(|| match branch {
+        Some(b) => format!("branch {b} not merged, every commit is on a remote"),
+        None => "detached, every commit is on a remote".into(),
+    })
+}
+
 /// Whether a linked worktree is finished (before the idle and ignored-file
 /// rules the scan adds on top).
 enum Verdict {
     Finished(String),
+    /// Not merged, but clean with every commit on a remote: listed once
+    /// idle, never pre-selected, and not `is_finished`.
+    Pushed(String),
     NotFinished,
     /// Listed as a skip with this reason (locked, dirty, mount point).
     Skip(&'static str),
 }
 
-/// The finished test shared by the scan and `is_finished`: not locked, merged,
-/// clean, no mount point inside. A failed check is `NotFinished` (D2).
-/// The mount search doesn't descend into artifact dirs (scan cost, M10);
-/// apply repeats it in full.
+/// The finished test shared by the scan and `is_finished`: not locked, merged
+/// (or pushed), clean, no mount point inside. A failed check is
+/// `NotFinished` (D2). The mount search doesn't descend into artifact dirs
+/// (scan cost, M10); apply repeats it in full.
 fn verdict(main: &Path, info: &WorktreeInfo, pats: &[Pattern]) -> Verdict {
     if info.locked {
         return Verdict::Skip("locked");
@@ -85,13 +104,18 @@ fn verdict(main: &Path, info: &WorktreeInfo, pats: &[Pattern]) -> Verdict {
     let Some(head) = &info.head else {
         return Verdict::NotFinished;
     };
-    let Some(why) = finished(main, info.branch.as_deref(), head) else {
-        return Verdict::NotFinished;
+    let branch = info.branch.as_deref();
+    let (why, merged) = match finished(main, branch, head) {
+        Some(why) => (why, true),
+        None => match pushed(main, branch, head) {
+            Some(why) => (why, false),
+            None => return Verdict::NotFinished,
+        },
     };
     match git::status(&info.path, false) {
         Some(st) if st.is_empty() => {}
-        Some(_) => return Verdict::Skip("merged, but has uncommitted changes"),
-        None => return Verdict::NotFinished,
+        Some(_) if merged => return Verdict::Skip("merged, but has uncommitted changes"),
+        _ => return Verdict::NotFinished,
     }
     let Ok(md) = info.path.symlink_metadata() else {
         return Verdict::NotFinished;
@@ -99,7 +123,11 @@ fn verdict(main: &Path, info: &WorktreeInfo, pats: &[Pattern]) -> Verdict {
     if has_mount(&info.path, md.dev(), &|n| is_artifact(pats, n)) {
         return Verdict::Skip("contains a mount point");
     }
-    Verdict::Finished(why)
+    if merged {
+        Verdict::Finished(why)
+    } else {
+        Verdict::Pushed(why)
+    }
 }
 
 /// True if `wt` is a linked git worktree that is finished: merged, clean,
@@ -290,8 +318,9 @@ impl Worktrees {
         let cfg = &ctx.config.worktrees;
         let wt = &info.path;
         let title = map.title(wt);
-        let why = match verdict(main, info, pats) {
-            Verdict::Finished(why) => why,
+        let (why, merged) = match verdict(main, info, pats) {
+            Verdict::Finished(why) => (why, true),
+            Verdict::Pushed(why) => (why, false),
             Verdict::NotFinished => return,
             Verdict::Skip(reason) => return out.skipped.push(skip(title, reason)),
         };
@@ -307,13 +336,17 @@ impl Worktrees {
         }
         let newest = newest_mtime(wt, pats);
         let idle = ctx.now - newest.max(git::last_commit_time(wt).unwrap_or(0));
+        let is_idle = idle > cfg.idle_days as i64 * 86_400;
+        if !merged && !is_idle {
+            return;
+        }
         // git can't remove another user's files; it fails partway instead.
         let bytes = match measure_owned(wt, seen, ctx.euid) {
             Ok(m) => m.bytes,
             Err((reason, uid)) => return refuse(out, skip(title, &reason), wt, uid),
         };
         let (selected, note) = if ignored.is_empty() {
-            (idle > cfg.idle_days as i64 * 86_400, None)
+            (merged && is_idle, None)
         } else {
             let mut note = format!(
                 "has ignored files outside build dirs: {}",
@@ -434,8 +467,11 @@ impl Worktrees {
         if git::status(&r.path, false).is_none_or(|st| !st.is_empty()) {
             return skipped("has uncommitted changes");
         }
-        if finished(&r.main, r.branch.as_deref(), &r.head).is_none() {
-            return skipped("no longer merged");
+        let branch = r.branch.as_deref();
+        if finished(&r.main, branch, &r.head).is_none()
+            && pushed(&r.main, branch, &r.head).is_none()
+        {
+            return skipped("no longer merged or pushed");
         }
         let pats = artifact_patterns();
         // D1 at apply too: a file moved in keeps its old mtime, so check 6
@@ -528,13 +564,19 @@ impl Category for Worktrees {
         let main = &list[0].path;
         let info = list[1..].iter().find(|w| w.path == real)?;
         let pats = artifact_patterns();
+        let need = ctx.config.worktrees.idle_days;
+        let idle = || {
+            let newest = newest_mtime(&real, &pats);
+            let idle = ctx.now - newest.max(git::last_commit_time(&real).unwrap_or(0));
+            (
+                idle > need as i64 * 86_400,
+                plural(idle.max(0) / 86_400, "day"),
+            )
+        };
         Some(match verdict(main, info, &pats) {
             Verdict::Finished(why) => {
-                let newest = newest_mtime(&real, &pats);
-                let idle = ctx.now - newest.max(git::last_commit_time(&real).unwrap_or(0));
-                let days = plural(idle.max(0) / 86_400, "day");
-                let need = ctx.config.worktrees.idle_days;
-                if idle > need as i64 * 86_400 {
+                let (is_idle, days) = idle();
+                if is_idle {
                     Why::Match(format!("finished worktree: {why}; idle {days}"))
                 } else {
                     Why::Match(format!(
@@ -542,8 +584,14 @@ impl Category for Worktrees {
                     ))
                 }
             }
+            Verdict::Pushed(why) => match idle() {
+                (true, days) => Why::Match(format!("{why}; idle {days}; tick by hand")),
+                (false, days) => Why::NotYet(format!(
+                    "{why}, but untouched for {days}; rule needs {need}"
+                )),
+            },
             Verdict::NotFinished => Why::NearMiss(
-                "linked worktree that isn't finished (branch not merged into the default branch, upstream not gone)"
+                "linked worktree that isn't finished (branch not merged into the default branch, upstream not gone, commits not all on a remote, or uncommitted changes)"
                     .into(),
             ),
             Verdict::Skip(reason) => Why::NearMiss(format!("linked worktree: {reason}")),

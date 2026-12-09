@@ -373,7 +373,7 @@ fn rule_for(entry: &Entry, report_only: bool, ctx: &ScanCtx) -> String {
         ),
         (EntryKind::Object { obj }, _) => match obj {
             Object::Worktree(_) => {
-                "finished worktree: merged or upstream gone, clean, unlocked".into()
+                "finished worktree: merged, upstream gone, or every commit on a remote; clean, unlocked".into()
             }
             Object::OrphanWorktree { .. } => "worktree dir git no longer lists".into(),
             Object::Symlink { .. } => "Nix result or profile link".into(),

@@ -104,6 +104,29 @@ impl Fx {
         wt
     }
 
+    /// Adds a bare `origin` at `home/remote.git` and pushes `main` to it.
+    fn origin(&self) -> PathBuf {
+        let remote = self.home.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        git(&remote, &["init", "-q", "--bare", "-b", "main"]);
+        git(
+            &self.repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&self.repo, &["push", "-q", "origin", "main"]);
+        remote
+    }
+
+    /// A worktree whose branch has one commit, pushed to `origin` but not
+    /// merged into main. Needs `origin()` first.
+    fn pushed(&self, name: &str) -> PathBuf {
+        let wt = self.add(name);
+        mkfile(&wt.join(format!("{name}.txt")), 100);
+        git_commit_all(&wt);
+        git(&wt, &["push", "-q", "origin", name]);
+        wt
+    }
+
     fn age(&self, days: u64) {
         age_tree(&self.home.join("wt"), days);
     }
@@ -750,6 +773,173 @@ fn trunk_worktree_is_never_finished() {
     let out = fx.scan();
     assert!(out.entries.is_empty(), "{:?}", out.entries);
     assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+}
+
+// ---- pushed + idle: unmerged, but every commit is on a remote ----
+
+#[test]
+fn pushed_idle_is_listed_unselected() {
+    let fx = Fx::new();
+    fx.origin();
+    fx.pushed("p");
+    fx.age(10);
+
+    let out = fx.scan();
+    let e = only_entry(&out);
+    assert!(is_worktree(e), "{e:?}");
+    assert!(
+        !e.selected,
+        "pushed but unmerged is never pre-selected: {e:?}"
+    );
+    assert!(
+        e.reason
+            .starts_with("branch p not merged, every commit is on a remote"),
+        "{}",
+        e.reason
+    );
+    assert!(e.reason.contains("idle 10 days"), "{}", e.reason);
+}
+
+#[test]
+fn pushed_recent_is_not_listed() {
+    let fx = Fx::new();
+    fx.origin();
+    fx.pushed("p");
+    fx.age(1);
+
+    let out = fx.scan();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+    assert!(out.skipped.is_empty(), "{:?}", out.skipped);
+}
+
+#[test]
+fn pushed_with_unpushed_commit_is_not_listed() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    mkfile(&wt.join("local.txt"), 10);
+    git_commit_all(&wt);
+    fx.age(10);
+
+    let out = fx.scan();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+}
+
+#[test]
+fn pushed_dirty_is_not_listed() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    mkfile(&wt.join("p.txt"), 20);
+    fx.age(10);
+
+    let out = fx.scan();
+    assert!(out.entries.is_empty(), "{:?}", out.entries);
+}
+
+#[test]
+fn detached_at_pushed_commit_is_listed() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    git(&wt, &["checkout", "-q", "--detach"]);
+    git(&fx.repo, &["branch", "-q", "-D", "p"]);
+    fx.age(10);
+
+    let out = fx.scan();
+    let e = only_entry(&out);
+    assert!(!e.selected, "{e:?}");
+    assert!(
+        e.reason
+            .starts_with("detached, every commit is on a remote"),
+        "{}",
+        e.reason
+    );
+}
+
+#[test]
+fn pushed_is_not_finished() {
+    // Artifacts inside a finished worktree are pre-selected whatever their
+    // age; a pushed-but-unmerged worktree must not widen that.
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    fx.age(10);
+    assert!(!cleaner::category::worktrees::is_finished(&wt));
+}
+
+fn explain(fx: &Fx, wt: &Path) -> cleaner::category::Why {
+    with_ctx(&fx.home, Config::default(), common::my_uid(), |ctx| {
+        Worktrees
+            .explain(wt, ctx)
+            .expect("a linked worktree is explained")
+    })
+}
+
+#[test]
+fn explain_pushed_idle_is_a_match_never_preselected() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    fx.age(10);
+
+    match explain(&fx, &wt) {
+        cleaner::category::Why::Match(s) => assert_eq!(
+            s,
+            "branch p not merged, every commit is on a remote; idle 10 days; tick by hand"
+        ),
+        other => panic!("expected Match, got {other:?}"),
+    }
+}
+
+#[test]
+fn explain_pushed_recent_is_not_yet() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    fx.age(1);
+
+    match explain(&fx, &wt) {
+        cleaner::category::Why::NotYet(s) => assert_eq!(
+            s,
+            "branch p not merged, every commit is on a remote, but untouched for 1 day; rule needs 3"
+        ),
+        other => panic!("expected NotYet, got {other:?}"),
+    }
+}
+
+#[test]
+fn apply_removes_pushed() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    fx.age(10);
+    let out = fx.scan();
+    let e = only_entry(&out);
+
+    match fx.apply(e) {
+        Outcome::Deleted { bytes, failures } => {
+            assert!(bytes > 0);
+            assert!(failures.is_empty(), "{failures:?}");
+        }
+        other => panic!("expected Deleted, got {other:?}"),
+    }
+    assert!(!wt.exists());
+    git(&fx.repo, &["rev-parse", "--verify", "refs/heads/p"]);
+}
+
+#[test]
+fn apply_skips_when_no_longer_pushed() {
+    let fx = Fx::new();
+    fx.origin();
+    let wt = fx.pushed("p");
+    fx.age(10);
+    let out = fx.scan();
+    let e = only_entry(&out).clone();
+    git(&fx.repo, &["update-ref", "-d", "refs/remotes/origin/p"]);
+
+    assert_skipped(fx.apply(&e), "no longer merged or pushed");
+    assert!(wt.exists());
 }
 
 #[test]
