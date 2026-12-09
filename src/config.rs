@@ -731,6 +731,8 @@ pub const DEFAULT_CONFIG_TOML: &str = r#"# cleaner configuration.
 
 [worktrees]
 # Linked git worktrees whose branch is merged and that sat idle this long.
+# Unmerged ones with every commit on a remote are listed too once idle,
+# never ticked.
 # enabled = true
 # roots: overrides scan_roots for this category, for example roots = ["~/src"]
 # max_depth = 6

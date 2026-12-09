@@ -7,6 +7,13 @@ published as its release notes.
 
 ## Unreleased
 
+### Added
+
+- Clean worktrees whose branch isn't merged, but whose every commit is
+  already on a remote, are now listed once idle (`[worktrees] idle_days`).
+  They are never pre-selected: tick them by hand. `git worktree remove`
+  keeps the branch, so no commit is lost.
+
 ## v0.6.0 - 2026-12-02
 
 ### Changed
