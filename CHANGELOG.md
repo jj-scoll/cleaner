@@ -7,6 +7,8 @@ published as its release notes.
 
 ## Unreleased
 
+## v0.7.0 - 2026-12-09
+
 ### Added
 
 - Clean worktrees whose branch isn't merged, but whose every commit is
